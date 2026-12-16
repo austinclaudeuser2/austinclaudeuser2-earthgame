@@ -16,8 +16,8 @@ function buildGeometry(){const ps=[],cs=[],n=CONFIG.sectionSize,r=CONFIG.ringRad
  const tri=(a,b,c,d,color)=>{ps.push(a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2],a[0],a[1],a[2],c[0],c[1],c[2],d[0],d[1],d[2]);for(let i=0;i<6;i++)cs.push(color[0],color[1],color[2])};
  for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){if(dx*dx+dz*dz>r*r+2)continue;const cx=(cx0+dx+WORLD_SECTIONS)%WORLD_SECTIONS,cz=(cz0+dz+WORLD_SECTIONS)%WORLD_SECTIONS;req(cx,cz);const data=tiles.get(cx+","+cz);if(!data)continue;loadedVisible++;
  for(let z=0;z<n;z++)for(let x=0;x<n;x++){const wx=cx*n+x,wz=cz*n+z,h=data[z*n+x],lx=dx*n+x-16,lz=dz*n+z-16,tx=px-(cx0*n+16),tz=pz-(cz0*n+16),dist=Math.hypot(lx-tx,lz-tz);if(dist>96)continue;const base=colorForHeight(h).map(v=>v*Math.max(.2,1-dist/140)),x0=lx,x1=lx+1,z0=lz,z1=lz+1;
- tri([x0,h,z0],[x0,h+0.015,z1],[x1,h+0.015,z1],[x1,h,z0],base);
- const edges=[[wx-1,wz,x0,z0,x0,z1],[wx+1,wz,x1,z1,x1,z0],[wx,wz-1,z0,x1,z0,x0],[wx,wz+1,z1,x0,z1,x1]];
+ tri([x0,h,z0],[x0,h,z1],[x1,h,z1],[x1,h,z0],base);
+ const edges=[[wx-1,wz,x0,z1,x0,z0],[wx+1,wz,x1,z0,x1,z1],[wx,wz-1,x0,z0,x1,z0],[wx,wz+1,x1,z1,x0,z1]];
  for(const [nx,nz,ax,az,bx,bz] of edges){const nh=terrainHeight(nx,nz,seed);if(nh>=h)continue;const side=[base[0]*.72,base[1]*.72,base[2]*.72];tri([ax,nh,az],[bx,nh,bz],[bx,h,bz],[ax,h,az],side)}
  }}
  geoPos=new Float32Array(ps);geoCol=new Float32Array(cs);vertexCount=geoPos.length/3;gl.bindBuffer(gl.ARRAY_BUFFER,pb);gl.bufferData(gl.ARRAY_BUFFER,geoPos,gl.STATIC_DRAW);gl.enableVertexAttribArray(loc.p);gl.vertexAttribPointer(loc.p,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,cb);gl.bufferData(gl.ARRAY_BUFFER,geoCol,gl.STATIC_DRAW);gl.enableVertexAttribArray(loc.c);gl.vertexAttribPointer(loc.c,3,gl.FLOAT,false,0,0);dirty=false;lastSectionX=cx0;lastSectionZ=cz0}
