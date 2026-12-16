@@ -9,7 +9,7 @@ A dependency-free browser voxel-terrain prototype deployed with GitHub Pages.
 - Greedy-merged exposed 1 meter surface voxel faces rendered with WebGL 2; procedural block trees add scale and landmarks. Tile height data is reused during meshing and collision checks.
 - WASD movement with gravity, jumping, one-block steps, and world wraparound.
 - Pointer-lock mouse look where the browser permits it, with drag-look fallback.
-- Left click removes a surface block; right click places one. Edits persist in local storage per seed.
+- Left click removes a surface block; right click places one. Edits persist in local storage per seed and generator version.
 - The HUD displays the player's world coordinates and eye height, plus visible sections and triangles.
 
 Open the GitHub Pages URL in a browser. WebGL 2 is required. Click the world once to request pointer lock. In embedded previews that reject pointer lock, drag to look instead.
