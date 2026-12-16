@@ -9,7 +9,7 @@ A dependency-free browser voxel-terrain prototype deployed with GitHub Pages.
 - Greedy-merged exposed 1 meter surface voxel faces rendered with WebGL 2, with basic sunlight shading and distance haze. Procedural block trees add scale and landmarks. Tile height data is reused during meshing and collision checks, and worker tile bursts are batched before rebuilding the nearby mesh.
 - WASD movement with gravity, jumping, one-block steps, and world wraparound. Player height resolves against solid voxel columns so the player can descend into carved terrain.
 - Pointer-lock mouse look where the browser permits it, with drag-look fallback. The controls update when pointer lock is rejected. Mouse wheel adjusts field of view.
-- Seeded cave systems add an open 7 × 7 voxel shaft and a gently bending, 56 meter passage in eligible 256 meter regions. Cave blocks are removed from the 3D section cache, the passage walls are meshed, and player movement and ray targeting work inside them.
+- Seeded cave systems add a broad, gradual voxel ramp and a gently bending, 56 meter passage in eligible 256 meter regions. The ramp descends into the passage without a sudden drop. Cave blocks are removed from the 3D section cache, the passage walls are meshed, and player movement and ray targeting work inside them.
 - Left click mines the voxel under the crosshair; right click places one block into the previous air cell. Sparse 3D overrides persist edits per seed in local storage.
 - The HUD displays world coordinates and player height, plus visible sections and triangles.
 
