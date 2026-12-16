@@ -1,5 +1,5 @@
-import {CONFIG,WORLD_SECTIONS} from "./config.js?v=3";
-import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=3";
+import {CONFIG,WORLD_SECTIONS} from "./config.js?v=4";
+import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=4";
 const canvas=document.querySelector("#view"),gl=canvas.getContext("webgl2",{alpha:false,antialias:true,preserveDrawingBuffer:false}),stat=document.querySelector("#stats"),notice=document.querySelector("#notice");
 if(!gl){stat.textContent="WebGL 2 is unavailable on this browser.";throw new Error("WebGL2 required")}
 const vs=`#version 300 es
@@ -9,7 +9,7 @@ precision mediump float;in vec3 col;out vec4 outColor;void main(){outColor=vec4(
 function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
 const prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,vs));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
 const loc={p:gl.getAttribLocation(prog,"p"),c:gl.getAttribLocation(prog,"c"),mvp:gl.getUniformLocation(prog,"mvp")},pb=gl.createBuffer(),cb=gl.createBuffer();
-const tiles=new Map(),pending=new Set(),workers=[];let workerIndex=0,seed=CONFIG.seed,px=320,pz=320,yaw=0,pitch=-.12,zoom=40,playerY=0,keys=new Set(),dirty=true,vertexCount=0,loadedVisible=0,geoPos=new Float32Array(0),geoCol=new Float32Array(0),lastSectionX=-1,lastSectionZ=-1;
+const tiles=new Map(),pending=new Set(),workers=[];let workerIndex=0,seed=CONFIG.seed,px=320,pz=320,yaw=0,pitch=-.48,zoom=40,playerY=0,keys=new Set(),dirty=true,vertexCount=0,loadedVisible=0,geoPos=new Float32Array(0),geoCol=new Float32Array(0),lastSectionX=-1,lastSectionZ=-1;
 for(let i=0;i<Math.min(CONFIG.workerCount,navigator.hardwareConcurrency||1);i++){try{const w=new Worker("./src/worker.js",{type:"module"});w.onmessage=({data})=>{pending.delete(data.cx+","+data.cz);if(data.seed!==seed)return;tiles.set(data.cx+","+data.cz,data.heights);dirty=true};workers.push(w)}catch{}}
 function req(cx,cz){cx=(cx%WORLD_SECTIONS+WORLD_SECTIONS)%WORLD_SECTIONS;cz=(cz%WORLD_SECTIONS+WORLD_SECTIONS)%WORLD_SECTIONS;const k=cx+","+cz;if(tiles.has(k)||pending.has(k))return;pending.add(k);if(workers.length)workers[workerIndex++%workers.length].postMessage({type:"generate",cx,cz,seed});else{tiles.set(k,generateHeightTile(cx,cz,seed));dirty=true}}
 function buildGeometry(){const ps=[],cs=[],n=CONFIG.sectionSize,r=CONFIG.ringRadius,cx0=Math.floor(px/n),cz0=Math.floor(pz/n);loadedVisible=0;
