@@ -1,5 +1,5 @@
-import {CONFIG,WORLD_SECTIONS} from "./config.js?v=14";
-import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=14";
+import {CONFIG,WORLD_SECTIONS} from "./config.js?v=15";
+import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=15";
 const canvas=document.querySelector("#view"),gl=canvas.getContext("webgl2",{alpha:false,antialias:true,preserveDrawingBuffer:false}),stat=document.querySelector("#stats"),notice=document.querySelector("#notice");
 if(!gl){stat.textContent="WebGL 2 is unavailable on this browser.";throw new Error("WebGL2 required")}
 const vs=`#version 300 es
