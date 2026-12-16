@@ -9,13 +9,13 @@ A dependency-free browser voxel-terrain prototype deployed with GitHub Pages.
 - Greedy-merged exposed 1 meter surface voxel faces rendered with WebGL 2, with basic sunlight shading and distance haze. Procedural block trees add scale and landmarks. Tile height data is reused during meshing and collision checks, and worker tile bursts are batched before rebuilding the nearby mesh.
 - WASD movement with gravity, jumping, one-block steps, and world wraparound.
 - Pointer-lock mouse look where the browser permits it, with drag-look fallback. Mouse wheel adjusts field of view.
-- Left click removes a surface block; right click places one. Edits persist in local storage per seed and generator version.
+- Left click mines the voxel under the crosshair; right click places into the previous air cell. A 3D grid ray steps through blocks, sparse interior overrides create mined cavities, and edits persist per seed in local storage.
 - The HUD displays the player's world coordinates and eye height, plus visible sections and triangles.
 
 Open the GitHub Pages URL in a browser. WebGL 2 is required. Click the world once to request pointer lock. In embedded previews that reject pointer lock, drag to look instead.
 
 ## Current limits
 
-This is an early playable slice, not completion of the supplied 102-step plan. Terrain is a solid column at each horizontal coordinate; surface edits change the column top. It does not yet support arbitrary underground voxel edits, caves, water, inventory, collision against trees, or cross-device saves. Performance and memory gates in the plan have not been measured.
+This remains an early playable slice, not completion of the supplied 102-step plan. Base terrain is generated as solid height columns; sparse 3D overrides support mining and placing individual blocks, but there is not yet full dense 3D section storage or procedural cave generation. Water, inventory, collision against trees, and cross-device saves are also missing. Performance and memory gates in the plan have not been measured.
 
-Next engineering milestones: true 3D section storage, arbitrary voxel editing with collision and persistence, richer block materials, then device performance measurements.
+Next engineering milestones: chunk-backed 3D voxel storage and cave generation, robust player collision in edited terrain, richer block materials, then device performance measurements.
