@@ -4,18 +4,18 @@ A dependency-free browser voxel-terrain prototype deployed with GitHub Pages.
 
 ## Current playable slice
 
-- 20,480 × 20,480 meter toroidal world split into 32 meter sections.
-- Deterministic terrain heights streamed through up to two Web Workers.
-- Exposed 1 meter surface voxel faces rendered with WebGL 2.
-- WASD movement with gravity, jumping, one-block steps, and wraparound.
+- 20,480 × 20,480 meter toroidal world, split into 32 meter sections.
+- Deterministic integer-hash terrain varies across both horizontal axes and streams through up to two Web Workers.
+- Exposed 1 meter surface voxel faces rendered with WebGL 2; procedural block trees add scale and landmarks.
+- WASD movement with gravity, jumping, one-block steps, and world wraparound.
 - Pointer-lock mouse look where the browser permits it, with drag-look fallback.
 - Left click removes a surface block; right click places one. Edits persist in local storage per seed.
-- Procedural block trees, world seed reset (R), and live tile/triangle counters.
+- The HUD displays the player's world coordinates and eye height, plus visible sections and triangles.
 
 Open the GitHub Pages URL in a browser. WebGL 2 is required. Click the world once to request pointer lock. In embedded previews that reject pointer lock, drag to look instead.
 
 ## Current limits
 
-This is still an early vertical slice, not the full 102-step plan. Terrain is generated from one solid column per horizontal coordinate; block edits change that column’s top. The renderer does not yet provide arbitrary underground voxel edits, caves, water, inventory, collision against trees, or persistent saves shared across devices. The full performance and memory gates in the plan have not been measured.
+This is an early playable slice, not completion of the supplied 102-step plan. Terrain is a solid column at each horizontal coordinate; surface edits change the column top. It does not yet support arbitrary underground voxel edits, caves, water, inventory, collision against trees, or cross-device saves. Performance and memory gates in the plan have not been measured.
 
-Next engineering milestones are true 3D section storage, exposed-face/greedy meshing, edit-aware collision and persistence, lighting/material variation, then device performance measurements.
+Next engineering milestones: true 3D section storage, exposed-face and greedy meshing, arbitrary voxel editing with collision and persistence, lighting/material variation, then device performance measurements.
