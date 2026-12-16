@@ -1,5 +1,5 @@
-import {CONFIG,WORLD_SECTIONS} from "./config.js?v=20";
-import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=20";
+import {CONFIG,WORLD_SECTIONS} from "./config.js?v=21";
+import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=21";
 const canvas=document.querySelector("#view"),gl=canvas.getContext("webgl2",{alpha:false,antialias:true,preserveDrawingBuffer:false}),stat=document.querySelector("#stats"),notice=document.querySelector("#notice");
 if(!gl){stat.textContent="WebGL 2 is unavailable on this browser.";throw new Error("WebGL2 required")}
 const vs=`#version 300 es
@@ -12,12 +12,12 @@ const loc={p:gl.getAttribLocation(prog,"p"),c:gl.getAttribLocation(prog,"c"),mvp
 const tiles=new Map(),pending=new Set(),workers=[],edits=new Map();let workerIndex=0,seed=CONFIG.seed,px=1344,pz=352,yaw=0,pitch=-.28,zoom=40,playerY=terrainHeight(1344,352,CONFIG.seed)+1.65,dragLook=null,pointerLockDenied=false,keys=new Set(),dirty=true,vertexCount=0,loadedVisible=0,geoPos=new Float32Array(0),geoCol=new Float32Array(0),lastSectionX=-1,lastSectionZ=-1;
 try{const saved=localStorage.getItem("foundry-edits-"+seed);if(saved)for(const [key,value] of JSON.parse(saved))edits.set(key,value)}catch{};for(let i=0;i<Math.min(CONFIG.workerCount,navigator.hardwareConcurrency||1);i++){try{const w=new Worker("./src/worker.js",{type:"module"});w.onmessage=({data})=>{pending.delete(data.cx+","+data.cz);if(data.seed!==seed)return;tiles.set(data.cx+","+data.cz,data.heights);dirty=true};workers.push(w)}catch{}}
 function req(cx,cz){cx=(cx%WORLD_SECTIONS+WORLD_SECTIONS)%WORLD_SECTIONS;cz=(cz%WORLD_SECTIONS+WORLD_SECTIONS)%WORLD_SECTIONS;const k=cx+","+cz;if(tiles.has(k)||pending.has(k))return;pending.add(k);if(workers.length)workers[workerIndex++%workers.length].postMessage({type:"generate",cx,cz,seed});else{tiles.set(k,generateHeightTile(cx,cz,seed));dirty=true}}
-function heightAt(x,z){x=wrap(Math.floor(x));z=wrap(Math.floor(z));return edits.get(x+','+z)??terrainHeight(x,z,seed)}
+function heightAt(x,z){x=wrap(Math.floor(x));z=wrap(Math.floor(z));const key=x+','+z,edited=edits.get(key);if(edited!==undefined)return edited;const n=CONFIG.sectionSize,cx=Math.floor(x/n),cz=Math.floor(z/n),data=tiles.get(cx+','+cz);return data?data[(z-cz*n)*n+(x-cx*n)]:terrainHeight(x,z,seed)}
 function buildGeometry(){const ps=[],cs=[],n=CONFIG.sectionSize,r=CONFIG.ringRadius,cx0=Math.floor(px/n),cz0=Math.floor(pz/n);loadedVisible=0;
  const tri=(a,b,c,d,color)=>{ps.push(a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2],a[0],a[1],a[2],c[0],c[1],c[2],d[0],d[1],d[2]);for(let i=0;i<6;i++)cs.push(color[0],color[1],color[2])};const cube=(x,y,z,w,h,d,color)=>{const v=[[x,y,z],[x+w,y,z],[x+w,y+h,z],[x,y+h,z],[x,y,z+d],[x+w,y,z+d],[x+w,y+h,z+d],[x,y+h,z+d]];for(const f of [[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]])tri(v[f[0]],v[f[1]],v[f[2]],v[f[3]],color)};
  for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){const cx=(cx0+dx+WORLD_SECTIONS)%WORLD_SECTIONS,cz=(cz0+dz+WORLD_SECTIONS)%WORLD_SECTIONS;req(cx,cz);const data=tiles.get(cx+","+cz);if(!data)continue;loadedVisible++;
+ const topMask=new Uint8Array(n*n);for(let gz=0;gz<n;gz++)for(let gx=0;gx<n;gx++){const index=gz*n+gx;if(topMask[index])continue;const wx=cx*n+gx,wz=cz*n+gz,y=heightAt(wx,wz);let width=1;while(gx+width<n&&!topMask[index+width]&&heightAt(wx+width,wz)===y)width++;let depth=1,extend=true;while(gz+depth<n&&extend){for(let q=0;q<width;q++){const j=(gz+depth)*n+gx+q;if(topMask[j]||heightAt(cx*n+gx+q,cz*n+gz+depth)!==y){extend=false;break}}if(extend)depth++}for(let zz=0;zz<depth;zz++)for(let xx=0;xx<width;xx++)topMask[(gz+zz)*n+gx+xx]=1;const lx=dx*n+gx-16,lz=dz*n+gz-16;tri([lx,y,lz],[lx,y,lz+depth],[lx+width,y,lz+depth],[lx+width,y,lz],colorForHeight(y))}
  for(let z=0;z<n;z++)for(let x=0;x<n;x++){const wx=cx*n+x,wz=cz*n+z,h=heightAt(wx,wz),lx=dx*n+x-16,lz=dz*n+z-16,tx=px-(cx0*n+16),tz=pz-(cz0*n+16),dist=Math.hypot(lx-tx,lz-tz);const raw=colorForHeight(h),tint=.97+((Math.imul(wx,0x45d9f3b)^Math.imul(wz,0x27d4eb2d))&15)/500,base=[raw[0]*tint,raw[1]*tint,raw[2]*tint],x0=lx,x1=lx+1,z0=lz,z1=lz+1;
- tri([x0,h,z0],[x0,h,z1],[x1,h,z1],[x1,h,z0],base);
  const edges=[[wx-1,wz,x0,z1,x0,z0],[wx+1,wz,x1,z0,x1,z1],[wx,wz-1,x0,z0,x1,z0],[wx,wz+1,x1,z1,x0,z1]];
  for(const [nx,nz,ax,az,bx,bz] of edges){const nh=heightAt(nx,nz);if(nh>=h)continue;const side=[base[0]*.72,base[1]*.72,base[2]*.72];tri([ax,nh,az],[bx,nh,bz],[bx,h,bz],[ax,h,az],side)}
  }}
