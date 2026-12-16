@@ -16,6 +16,6 @@ Open the GitHub Pages URL in a browser. WebGL 2 is required. Click the world onc
 
 ## Current limits
 
-This remains an early playable slice, not completion of the supplied 102-step plan. Base terrain is generated as solid height columns; sparse 3D overrides support mining and placing individual blocks, but there is not yet full dense 3D section storage or procedural cave generation. Water, inventory, collision with leaves or other vegetation, and cross-device saves are also missing. Performance and memory gates in the plan have not been measured.
+This remains an early playable slice, not completion of the supplied 102-step plan. Base terrain generation remains height based. Block reads materialize typed 32³ sections on demand in a 384-section LRU cache (12 MiB maximum), and sparse 3D overrides persist mining and placement. This is a compact hybrid rather than full-world voxel persistence; procedural caves are still missing. Water, inventory, collision with leaves or other vegetation, and cross-device saves are also missing. Performance and memory gates in the plan have not been measured.
 
-Next engineering milestones: chunk-backed 3D voxel storage and cave generation, robust player collision in edited terrain, richer block materials, then device performance measurements.
+Next engineering milestones: cave generation and light propagation, robust collision through mined cavities, full-world chunk persistence, richer block materials, then device performance measurements.
