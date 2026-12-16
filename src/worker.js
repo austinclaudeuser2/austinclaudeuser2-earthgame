@@ -1,2 +1,2 @@
-import {generateHeightTile} from "./terrain.js?v=36";
+import {generateHeightTile} from "./terrain.js?v=37";
 self.onmessage=({data})=>{if(data.type!=="generate")return;const heights=generateHeightTile(data.cx,data.cz,data.seed);self.postMessage({type:"tile",cx:data.cx,cz:data.cz,seed:data.seed,heights},[heights.buffer])};
