@@ -1,4 +1,4 @@
-import {CONFIG} from "./config.js";
+import {CONFIG} from "./config.js?v=15";
 const W=CONFIG.worldWidth;
 export function wrap(n){return ((n%W)+W)%W}
 function hash(x,z,seed){let h=Math.imul((x|0)^seed,0x45d9f3b);h=Math.imul(h^(h>>>16),0x45d9f3b);h=Math.imul(h^(h>>>16),0x45d9f3b);return (h^(h>>>16))>>>0}
