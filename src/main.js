@@ -1,11 +1,11 @@
-import {CONFIG,WORLD_SECTIONS} from "./config.js?v=24";
-import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=24";
+import {CONFIG,WORLD_SECTIONS} from "./config.js?v=25";
+import {terrainHeight,generateHeightTile,colorForHeight,wrap} from "./terrain.js?v=25";
 const canvas=document.querySelector("#view"),gl=canvas.getContext("webgl2",{alpha:false,antialias:true,preserveDrawingBuffer:false}),stat=document.querySelector("#stats"),notice=document.querySelector("#notice");
 if(!gl){stat.textContent="WebGL 2 is unavailable on this browser.";throw new Error("WebGL2 required")}
 const vs=`#version 300 es
-in vec3 p;in vec3 c;uniform mat4 mvp;out vec3 col;void main(){col=c;gl_Position=mvp*vec4(p,1.);}`;
+in vec3 p;in vec3 c;uniform mat4 mvp;out vec3 col;out vec3 worldPos;void main(){col=c;worldPos=p;gl_Position=mvp*vec4(p,1.);}`;
 const fs=`#version 300 es
-precision mediump float;in vec3 col;out vec4 outColor;void main(){outColor=vec4(col,1.);}`;
+precision mediump float;in vec3 col;in vec3 worldPos;out vec4 outColor;void main(){vec3 n=normalize(cross(dFdx(worldPos),dFdy(worldPos)));float sun=.72+.28*max(dot(abs(n),normalize(vec3(.4,.85,.3))),0.);float fog=smoothstep(190.,520.,length(worldPos));outColor=vec4(mix(col*sun,vec3(.30,.47,.51),fog),1.);}`;
 function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
 const prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,vs));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
 const loc={p:gl.getAttribLocation(prog,"p"),c:gl.getAttribLocation(prog,"c"),mvp:gl.getUniformLocation(prog,"mvp")},pb=gl.createBuffer(),cb=gl.createBuffer();
