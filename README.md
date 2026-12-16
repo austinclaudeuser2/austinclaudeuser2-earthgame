@@ -6,7 +6,7 @@ A dependency-free browser voxel-terrain prototype deployed with GitHub Pages.
 
 - 20,480 × 20,480 meter toroidal world, split into 32 meter sections.
 - Deterministic integer-hash terrain varies across both horizontal axes and streams through up to two Web Workers.
-- Exposed 1 meter surface voxel faces rendered with WebGL 2; procedural block trees add scale and landmarks.
+- Greedy-merged exposed 1 meter surface voxel faces rendered with WebGL 2; procedural block trees add scale and landmarks. Tile height data is reused during meshing and collision checks.
 - WASD movement with gravity, jumping, one-block steps, and world wraparound.
 - Pointer-lock mouse look where the browser permits it, with drag-look fallback.
 - Left click removes a surface block; right click places one. Edits persist in local storage per seed.
