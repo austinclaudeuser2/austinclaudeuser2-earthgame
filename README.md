@@ -13,7 +13,7 @@ A dependency-free browser voxel-terrain prototype deployed with GitHub Pages.
 - Left click mines the voxel under the crosshair; right click places one block into the previous air cell. Sparse 3D overrides persist edits per seed in local storage.
 - The HUD displays world coordinates and player height, plus visible sections and triangles.
 
-Open the GitHub Pages URL in a browser. WebGL 2 is required. Click the world once to request pointer lock. In embedded previews that reject pointer lock, drag to look instead.
+Open the GitHub Pages URL in a browser. WebGL 2 is required. Each world starts just outside its nearest eligible cave ramp so you can walk into the voxel passage. Click the world once to request pointer lock. In embedded previews that reject pointer lock, drag to look instead.
 
 ## Current limits
 
