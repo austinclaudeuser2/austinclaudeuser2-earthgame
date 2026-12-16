@@ -1,5 +1,5 @@
 import {CONFIG,WORLD_SECTIONS} from "./config.js?v=34";
-import {terrainHeight,generateHeightTile,colorForHeight,wrap,VoxelSectionCache,CAVE_SPACING,CAVE_LENGTH,caveSystem,isCaveVoxel} from "./terrain.js?v=36";
+import {terrainHeight,generateHeightTile,colorForHeight,wrap,VoxelSectionCache,CAVE_SPACING,CAVE_LENGTH,caveSystem,isCaveVoxel} from "./terrain.js?v=37";
 const canvas=document.querySelector("#view"),gl=canvas.getContext("webgl2",{alpha:false,antialias:true,preserveDrawingBuffer:false}),stat=document.querySelector("#stats"),notice=document.querySelector("#notice"),help=document.querySelector(".help");
 if(!gl){stat.textContent="WebGL 2 is unavailable on this browser.";throw new Error("WebGL2 required")}
 const vs=`#version 300 es
