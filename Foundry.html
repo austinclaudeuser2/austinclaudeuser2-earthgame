@@ -124,16 +124,33 @@ const $=id=>document.getElementById(id);
 // Two presets: "full" is the real world, "tiny" is a small test world. Add ?tiny to the page address to use the tiny one.
 // ("full" is the size the game has today; step 70 of the plan raises it to 20480 x 20480 x 384.)
 const WORLD_PRESETS={
-  full:{W:288,H:80,WL:54,CHK:32,ZB:0,TERRAIN_BASE:59},
-  tiny:{W:96, H:80,WL:54,CHK:32,ZB:0,TERRAIN_BASE:59}
+  full:{W:288,H:80,WL:54,CHK:32,ZB:0,TERRAIN_BASE:59,gen:'legacy',bigStructures:false},
+  tiny:{W:96, H:80,WL:54,CHK:32,ZB:0,TERRAIN_BASE:59,gen:'legacy',bigStructures:false},
+  test640:{W:640,H:384,WL:128,CHK:32,ZB:32,TERRAIN_BASE:140,gen:'v2',bigStructures:false},
+  struct1024:{W:1024,H:384,WL:128,CHK:32,ZB:32,TERRAIN_BASE:140,gen:'v2',bigStructures:true},
+  open20k:{W:20480,H:384,WL:128,CHK:32,ZB:32,TERRAIN_BASE:140,gen:'v2',bigStructures:true}
 };
+const CELL_SIZE=128,STRUCT_GRID_SIZE=512;
+// Sample window config (fixed seed, deterministic across Node and Safari — see Rules)
+const SAMPLE_WIN_SEED=20261110,SAMPLE_WIN_COUNT=32,SAMPLE_WIN_SIZE=128,MAIN_WIN_SIZE=512;
+function assertWorldConfig(cfg){
+  if(!cfg||cfg.gen==='legacy')return true;
+  if(cfg.W%CELL_SIZE!==0)throw new Error('Config assert failed: W ('+cfg.W+') must be a multiple of cell size '+CELL_SIZE);
+  if(cfg.W%cfg.CHK!==0)throw new Error('Config assert failed: W ('+cfg.W+') must be a multiple of section size '+cfg.CHK);
+  if(cfg.bigStructures&&cfg.W%STRUCT_GRID_SIZE!==0)throw new Error('Config assert failed: W ('+cfg.W+') must be a multiple of structure grid size '+STRUCT_GRID_SIZE);
+  if(cfg.H%cfg.CHK!==0)throw new Error('Config assert failed: H ('+cfg.H+') must be a multiple of section size '+cfg.CHK);
+  return true;
+}
 //   W = world width and length in blocks    H = world height in blocks     WL = sea level (y)
 //   CHK = section size: the width of one mesh chunk, and the grid that markChunks/NC use (steps 12 and 17 raise it to 32)
 //   ZB = bottom-zone offset: blocks of empty zone under the old depth rules (not used yet; the value is finalised at step 39 and confirmed at step 71)
 //   TERRAIN_BASE = average ground height the terrain noise is centred on
 const WORLD_MODE=(typeof FOUNDRY_WORLD==='string'&&WORLD_PRESETS[FOUNDRY_WORLD])?FOUNDRY_WORLD:
-  (typeof location!=='undefined'&&/[?&]tiny\b/.test(location.search)?'tiny':'full');
-const {W,H,WL,CHK,ZB,TERRAIN_BASE}=WORLD_PRESETS[WORLD_MODE];
+  (typeof location!=='undefined'&&/[?&]tiny\b/.test(location.search)?'tiny':
+  (typeof location!=='undefined'&&/[?&]world=(test640|struct1024|open20k|full|tiny)\b/.test(location.search)?location.search.match(/[?&]world=(test640|struct1024|open20k|full|tiny)\b/)[1]:'full'));
+const WORLD_CFG=WORLD_PRESETS[WORLD_MODE];
+assertWorldConfig(WORLD_CFG);
+const {W,H,WL,CHK,ZB,TERRAIN_BASE}=WORLD_CFG;
 const DENSITY_CELL=16; // ore and vein counts are "per 16x16 blocks of map". Fixed, so changing CHK later does not change ore density.
 const GV=10; // GV = world-generator version; a save from another version regenerates a different world, so its edits are dropped
 // Block registry lives inside this block so the baseline check page (which loads CONFIG, GEN and SIM) finds it.

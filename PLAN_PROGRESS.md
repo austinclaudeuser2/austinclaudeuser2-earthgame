@@ -122,3 +122,10 @@ Last updated: 2026-12-23
   - Syntax check: passed (`174,721 chars`).
   - Texel snapping verified: `SHADOW_TEXEL = 0.125`, exact integer texel alignment (`remX: 0, remY: 0`).
   - Note: on-device iPhone ms/frame timing and handover screenshot are deferred to the next iPhone check.
+
+### Step 27: Presets and config assert (DONE)
+- Added new-generator presets to `WORLD_PRESETS`: `test640` (`640x384`, 5 cells of 128), `struct1024` (`1024x384`, big structures enabled), and `open20k` (`20480x384`, 160 cells / 40 structure cells). Legacy `full` (`288x80`) and `tiny` (`96x80`) remain exempt (`gen: 'legacy'`).
+- Added `CELL_SIZE = 128`, `STRUCT_GRID_SIZE = 512`, sample window constants (`SAMPLE_WIN_SEED = 20261110`, `SAMPLE_WIN_COUNT = 32`, `SAMPLE_WIN_SIZE = 128`, `MAIN_WIN_SIZE = 512`), and `assertWorldConfig(cfg)` validating multiples of cell size, section size, height, and structure grid size for `v2` presets.
+- **Verification Results (Node)**:
+  - All 5 presets pass `assertWorldConfig()`.
+  - Bad cell width (`300`), bad structure width (`640` with `bigStructures: true`), and bad height (`300`) all correctly threw errors.
