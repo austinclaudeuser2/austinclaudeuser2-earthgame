@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight };');
 const D = fn();
 
 // Step 28 checks
@@ -208,5 +208,17 @@ if (process.argv.includes('--fp')) {
   const t1 = D.v2GetRawTile(42, 20, 20, 640, 1); // wraps to (0,0) on 640
   if (t0 !== t1) throw new Error('Step 33 wrapped tile cache miss');
   console.log('Step 33 PASSED (orderDiffs=0, directDiffs=0, wrappedTileShared=true, tileMinMax=' + t0.minH + '..' + t0.maxH + ')');
+}
+
+// Step 34: Terrain height & empty hook layer matches raw height everywhere, fixed order
+{
+  let hookDiffs = 0;
+  for (let z = 0; z < 640; z += 16) for (let x = 0; x < 640; x += 16) {
+    if (D.getTerrainHeight(x, z, 42, 640, 1) !== D.getRawHeight(x, z, 42, 640, 1)) hookDiffs++;
+  }
+  if (hookDiffs !== 0) throw new Error('Step 34 empty-hook diffs: ' + hookDiffs);
+  const expectedOrder = ['structures', 'roads', 'rivers', 'lakes'];
+  if (D.V2_HEIGHT_HOOK_ORDER.join(',') !== expectedOrder.join(',')) throw new Error('Step 34 hook order mismatch');
+  console.log('Step 34 PASSED (emptyHookDiffs=0, order=' + D.V2_HEIGHT_HOOK_ORDER.join('->') + ')');
 }
 

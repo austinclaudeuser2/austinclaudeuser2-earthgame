@@ -182,6 +182,13 @@ Last updated: 2026-12-23
   - Math scan PASSED (`61` allowed `Math.*`, `0` banned, `0` `**`).
   - `orderDiffs=0`, `directDiffs=0`, `wrappedTileShared=true`, `tileMinMax=140..142`.
 
+### Step 34: Terrain height and hook layer (DONE)
+- Added `V2_HEIGHT_HOOK_ORDER = ['structures', 'roads', 'rivers', 'lakes']`, `V2_HEIGHT_HOOKS` (empty/null by default), and `getTerrainHeight(x, z, seed, worldW, stepSize)` inside `// ==V2GEN==`.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`61` allowed `Math.*`, `0` banned, `0` `**`).
+  - `emptyHookDiffs=0`, `order=structures->roads->rivers->lakes`.
+
+
 
 
 

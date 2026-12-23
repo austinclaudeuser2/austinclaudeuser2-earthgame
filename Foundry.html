@@ -1074,6 +1074,19 @@ function getRawHeight(x,z,seed,worldW,stepSize){
   const lx=Math.floor((wx-tx*span)/st)&31,lz=Math.floor((wz-tz*span)/st)&31;
   return tile.rawH[lz*V2_TILE_SZ+lx];
 }
+// ---------- terrain height & hook layer (step 34, fixed order) ----------
+// Fixed hook execution order: structures (step 99) -> roads (step 99) -> rivers (step 35) -> lakes (step 50).
+const V2_HEIGHT_HOOK_ORDER=['structures','roads','rivers','lakes'];
+const V2_HEIGHT_HOOKS={structures:null,roads:null,rivers:null,lakes:null};
+function getTerrainHeight(x,z,seed,worldW,stepSize){
+  const sd=seed===undefined?42:seed|0,ww=worldW||640,st=stepSize|0||1;
+  let h=getRawHeight(x,z,sd,ww,st);
+  for(let i=0;i<V2_HEIGHT_HOOK_ORDER.length;i++){
+    const fn=V2_HEIGHT_HOOKS[V2_HEIGHT_HOOK_ORDER[i]];
+    if(fn)h=fn(h,x,z,sd,ww,st);
+  }
+  return h;
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;
