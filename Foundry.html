@@ -1336,8 +1336,99 @@ function v2SurfacePass(col,seed,worldW,opts){
   }
   return col;
 }
+// ---------- open caves (step 41, coarse 3D grid, spaghetti + cheese, depth-banded) ----------
+const V2_CAVE_GRID_STRIDE=4,V2_CAVE_G=9; // 9x9x9 samples covering 32x32x32 section
+const V2_CAVE_BLEND_W=[0,16384,32768,49152]; // precomputed Q16 linear weights for stride 4
+const V2_CAVE_SPAG_TH=9800; // |n1| and |n2| threshold for spaghetti tunnels
+const V2_CAVE_CHEESE_TH=38500; // cheese cavern density threshold
+const V2_CAVE_MAX_Y=176;
+const _v2CaveA=new Int32Array(V2_CAVE_G*V2_CAVE_G*V2_CAVE_G);
+const _v2CaveB=new Int32Array(V2_CAVE_G*V2_CAVE_G*V2_CAVE_G);
+const _v2CaveC=new Int32Array(V2_CAVE_G*V2_CAVE_G*V2_CAVE_G);
+function v2CarveOpenCaves(col,seed,worldW,opts){
+  const zb=(opts&&opts.zb!==undefined)?opts.zb:V2_ZB;
+  const maxCaveY=Math.min(col.maxH-3,V2_CAVE_MAX_Y);
+  const ox=col.cx*V2_SEC_SZ,oz=col.cz*V2_SEC_SZ;
+  const bp=v2ShapeBasePeriod(worldW)*4; // coarser 3D lattice than surface (faster)
+  let carved=0;
+  for(let sy=0;sy<col.nsy;sy++){
+    const y0=sy<<5,y1=y0+31;
+    if(y1<=zb+2||y0>maxCaveY)continue; // depth band skip
+    const sec=col.secs[sy];
+    if(sec.kind===0)continue; // all air
+    // Sample 9x9x9 coarse 3D density grid
+    let aLo=false,aHi=false,bLo=false,bHi=false,cHi=false;
+    for(let gx=0;gx<V2_CAVE_G;gx++){
+      const wx=ox+gx*V2_CAVE_GRID_STRIDE;
+      for(let gz=0;gz<V2_CAVE_G;gz++){
+        const wz=oz+gz*V2_CAVE_GRID_STRIDE;
+        for(let gy=0;gy<V2_CAVE_G;gy++){
+          const wy=y0+gy*V2_CAVE_GRID_STRIDE;
+          const idx=(gx*V2_CAVE_G+gz)*V2_CAVE_G+gy;
+          const a=v2Noise3(seed,wx,wy,wz,worldW,bp,16,811);
+          const b=v2Noise3(seed,wx,wy,wz,worldW,bp,16,821);
+          const c=v2Noise3(seed,wx,wy,wz,worldW,Math.max(4,bp>>1),10,829);
+          _v2CaveA[idx]=a;_v2CaveB[idx]=b;_v2CaveC[idx]=c;
+          if(a<V2_CAVE_SPAG_TH)aLo=true;
+          if(a>-V2_CAVE_SPAG_TH)aHi=true;
+          if(b<V2_CAVE_SPAG_TH)bLo=true;
+          if(b>-V2_CAVE_SPAG_TH)bHi=true;
+          if(c>V2_CAVE_CHEESE_TH)cHi=true;
+        }
+      }
+    }
+    if(!((aLo&&aHi&&bLo&&bHi)||cHi))continue;
+    const bArr=v2SecEnsureDense(sec),sMask=sec.solid;
+    for(let cx=0;cx<8;cx++){
+      const lx0=cx<<2;
+      for(let cz=0;cz<8;cz++){
+        const lz0=cz<<2;
+        for(let cy=0;cy<8;cy++){
+          const ly0=cy<<2;
+          const i000=(cx*9+cz)*9+cy,i100=((cx+1)*9+cz)*9+cy,i001=(cx*9+cz+1)*9+cy,i101=((cx+1)*9+cz+1)*9+cy;
+          const a000=_v2CaveA[i000],a100=_v2CaveA[i100],a010=_v2CaveA[i000+1],a110=_v2CaveA[i100+1];
+          const a001=_v2CaveA[i001],a101=_v2CaveA[i101],a011=_v2CaveA[i001+1],a111=_v2CaveA[i101+1];
+          const b000=_v2CaveB[i000],b100=_v2CaveB[i100],b010=_v2CaveB[i000+1],b110=_v2CaveB[i100+1];
+          const b001=_v2CaveB[i001],b101=_v2CaveB[i101],b011=_v2CaveB[i001+1],b111=_v2CaveB[i101+1];
+          const c000=_v2CaveC[i000],c100=_v2CaveC[i100],c010=_v2CaveC[i000+1],c110=_v2CaveC[i100+1];
+          const c001=_v2CaveC[i001],c101=_v2CaveC[i101],c011=_v2CaveC[i001+1],c111=_v2CaveC[i101+1];
+          for(let dx=0;dx<4;dx++){
+            const wx=V2_CAVE_BLEND_W[dx],lx=lx0+dx;
+            const ax00=fpLerp(a000,a100,wx),ax10=fpLerp(a010,a110,wx),ax01=fpLerp(a001,a101,wx),ax11=fpLerp(a011,a111,wx);
+            const bx00=fpLerp(b000,b100,wx),bx10=fpLerp(b010,b110,wx),bx01=fpLerp(b001,b101,wx),bx11=fpLerp(b011,b111,wx);
+            const cx00=fpLerp(c000,c100,wx),cx10=fpLerp(c010,c110,wx),cx01=fpLerp(c001,c101,wx),cx11=fpLerp(c011,c111,wx);
+            for(let dz=0;dz<4;dz++){
+              const wz=V2_CAVE_BLEND_W[dz],lz=lz0+dz;
+              const colIdx=(lx<<5)|lz,surfH=col.hm[(lz<<5)|lx];
+              const ay0=fpLerp(ax00,ax01,wz),ay1=fpLerp(ax10,ax11,wz);
+              const by0=fpLerp(bx00,bx01,wz),by1=fpLerp(bx10,bx11,wz);
+              const cy0=fpLerp(cx00,cx01,wz),cy1=fpLerp(cx10,cx11,wz);
+              let mask=sMask[colIdx];
+              const base=colIdx<<5;
+              for(let dy=0;dy<4;dy++){
+                const ly=ly0+dy,wy=y0+ly;
+                if(wy<=zb||wy>surfH-3||wy>V2_CAVE_MAX_Y)continue;
+                const wt=V2_CAVE_BLEND_W[dy];
+                const av=fpLerp(ay0,ay1,wt),bv=fpLerp(by0,by1,wt),cv=fpLerp(cy0,cy1,wt);
+                if((Math.abs(av)<V2_CAVE_SPAG_TH&&Math.abs(bv)<V2_CAVE_SPAG_TH)||cv>V2_CAVE_CHEESE_TH){
+                  if(bArr[base|ly]===V2_BLK_STONE){
+                    bArr[base|ly]=V2_BLK_AIR;
+                    mask&=~(1<<ly);
+                    carved++;
+                  }
+                }
+              }
+              sMask[colIdx]=mask;
+            }
+          }
+        }
+      }
+    }
+  }
+  return carved;
+}
 function v2UndergroundPass(col,seed,worldW,opts){
-  // Hook point for caves (steps 41-42), ores/oil (step 46), aquifers (step 51), cave biomes (step 53)
+  if(!opts||opts.caves!==false)v2CarveOpenCaves(col,seed,worldW,opts);
   return col;
 }
 function generateColumn(cx,cz,cfg){

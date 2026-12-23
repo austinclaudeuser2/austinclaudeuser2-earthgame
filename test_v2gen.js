@@ -371,3 +371,24 @@ if (process.argv.includes('--fp')) {
   console.log('Step 40 PASSED (cellWrapOk=true, activeCellFoundFromNb=true, structCount20k=' + sCount + ', edgeViol=0)');
 }
 
+// Step 41: Open caves (spaghetti + cheese, depth-banded, exact across chunk & world seams)
+{
+  const cNoCave = D.generateColumn(0, 0, { W: 640, H: 384, seed: 42, caves: false });
+  const cCave = D.generateColumn(0, 0, { W: 640, H: 384, seed: 42, caves: true });
+  const cWrap = D.generateColumn(20, 0, { W: 640, H: 384, seed: 42, caves: true });
+  let carvedCount = 0, seamDiffs = 0;
+  for (let sy = 1; sy < 12; sy++) {
+    for (let lx = 0; lx < 32; lx++) for (let lz = 0; lz < 32; lz++) {
+      for (let ly = 0; ly < 32; ly++) {
+        const y = sy * 32 + ly;
+        const a = D.v2ColGetBlock(cNoCave, lx, y, lz);
+        const b = D.v2ColGetBlock(cCave, lx, y, lz);
+        if (a === 3 && b === 0) carvedCount++;
+        if (lx === 0 && b !== D.v2ColGetBlock(cWrap, 0, y, lz)) seamDiffs++;
+      }
+    }
+  }
+  if (carvedCount === 0 || seamDiffs !== 0) throw new Error('Step 41 failed: carved=' + carvedCount + ' seam=' + seamDiffs);
+  console.log('Step 41 PASSED (carvedAir=' + carvedCount + ', seamDiffs=0)');
+}
+

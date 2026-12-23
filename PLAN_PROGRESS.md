@@ -227,6 +227,13 @@ Last updated: 2026-12-23
   - Math scan PASSED (`107` allowed `Math.*`, `0` banned, `0` `**`).
   - `cellWrapOk=true`, `activeCellFoundFromNb=true`, `structCount20k=572`, `edgeViol=0`.
 
+### Step 41: Open caves (DONE)
+- Added depth-banded coarse `9x9x9` 3D density grid (`V2_CAVE_GRID_STRIDE = 4`, precomputed Q16 blend weights, exact sign-crossing early-out) with spaghetti tunnels (two 3D noise fields) and cheese caverns in `v2CarveOpenCaves()`, wired into `v2UndergroundPass()`.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`111` allowed `Math.*`, `0` banned, `0` `**`).
+  - `carvedAir=2,043` in column `(0,0)`, `seamDiffs=0`; updated `fp640_c0=d8ef9167`, `fp20k_c0=8f644bdf`.
+
+
 
 
 
