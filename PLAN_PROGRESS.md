@@ -213,6 +213,14 @@ Last updated: 2026-12-23
   - `seamDiffs=0`, `tileDiffs=0`, `mats={"moss":1283,"riverbed":445,"grass":2518,"sand":1590,"rock":335,"snow":229}`, `fp640=5ad5690c`.
   - Note: Safari iPhone parity & visual screenshot check deferred to next iPhone run.
 
+### Step 39: Column generator (DONE)
+- Added pure `generateColumn(cx, cz, cfg)` with separate `v2SurfacePass` and `v2UndergroundPass`, 12 sections of `32x32x32` (`H = 384`), vertical stone runs, Step 38 surface layers, sea level ocean water (`WL = 128`), solid bitmask maintenance, uniform section collapse, and finalised bottom-zone offset **`ZB = 32`** (section 0 empty air, bedrock at `y = 32`; legacy generator stays at `H = 80`).
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`99` allowed `Math.*`, `0` banned, `0` `**`).
+  - `ZB=32`, `H=384`, `bottomEmpty=true`, `seamDiffs=0`, `orderDiffs=0`.
+  - Fingerprints: `fp640_c0=ba3a31eb`, `fp20k_c0=3f1d16f5`.
+
+
 
 
 

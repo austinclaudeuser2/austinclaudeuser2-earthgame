@@ -1215,6 +1215,140 @@ function v2FillTileSurface(tile,seed){
   tile.topBlock=topBlock;tile.surfH=surfH;tile.colR=colR;tile.colG=colG;tile.colB=colB;
   return tile;
 }
+// ---------- column generator (step 39, pure, 384 high / 12 sections of 32, ZB=32 finalised) ----------
+const V2_SEC_SZ=32,V2_SEC_VOL=32768,V2_H=384,V2_NSY=12,V2_ZB=32,V2_WL=128;
+function v2CreateEmptyColumn(cx,cz,cfg){
+  const nsy=(cfg&&cfg.H?Math.trunc(cfg.H/V2_SEC_SZ):V2_NSY);
+  const secs=new Array(nsy);
+  for(let sy=0;sy<nsy;sy++){
+    secs[sy]={sy,kind:0,uni:V2_BLK_AIR,blocks:null,solid:new Uint32Array(1024),levels:null};
+  }
+  return{cx:cx|0,cz:cz|0,nsy,secs,hm:new Int16Array(1024),minH:32767,maxH:-32768};
+}
+function v2SecEnsureDense(sec){
+  if(sec.kind===3&&sec.blocks)return sec.blocks;
+  const arr=new Uint8Array(V2_SEC_VOL);
+  if(sec.kind===1&&sec.uni!==V2_BLK_AIR)arr.fill(sec.uni);
+  sec.blocks=arr;sec.kind=3;
+  return arr;
+}
+function v2ColSetBlock(col,lx,y,lz,blk){
+  if(y<0||y>=col.nsy*V2_SEC_SZ)return;
+  const sy=y>>5,ly=y&31,sec=col.secs[sy];
+  const b=v2SecEnsureDense(sec);
+  const colIdx=(lx<<5)|lz,loc=(colIdx<<5)|ly;
+  b[loc]=blk;
+  const bit=1<<ly;
+  if(blk!==V2_BLK_AIR&&blk!==V2_BLK_WATER&&blk!==V2_BLK_OIL)sec.solid[colIdx]|=bit;
+  else sec.solid[colIdx]&=~bit;
+}
+function v2ColGetBlock(col,lx,y,lz){
+  if(y<0||y>=col.nsy*V2_SEC_SZ)return V2_BLK_AIR;
+  const sy=y>>5,ly=y&31,sec=col.secs[sy];
+  if(sec.kind===0)return V2_BLK_AIR;
+  if(sec.kind===1)return sec.uni;
+  return sec.blocks[((lx<<5)|lz)<<5|ly];
+}
+function v2ColCollapseUniform(col){
+  for(let sy=0;sy<col.nsy;sy++){
+    const sec=col.secs[sy];
+    if(sec.kind!==3||!sec.blocks)continue;
+    const b=sec.blocks,first=b[0];
+    let same=true;
+    for(let i=1;i<V2_SEC_VOL;i++){if(b[i]!==first){same=false;break;}}
+    if(same){
+      sec.blocks=null;sec.uni=first;sec.kind=first===V2_BLK_AIR?0:1;
+      if(first!==V2_BLK_AIR&&first!==V2_BLK_WATER&&first!==V2_BLK_OIL)sec.solid.fill(0xFFFFFFFF);
+      else sec.solid.fill(0);
+    }
+  }
+}
+function v2SurfacePass(col,seed,worldW,opts){
+  const ox=col.cx*V2_SEC_SZ,oz=col.cz*V2_SEC_SZ;
+  const wl=(opts&&opts.wl!==undefined)?opts.wl:V2_WL;
+  const zb=(opts&&opts.zb!==undefined)?opts.zb:V2_ZB;
+  const tile=v2GetRawTile(seed,col.cx,col.cz,worldW,1);
+  if(!tile.topBlock)v2FillTileSurface(tile,seed);
+  // Pre-compute column heights and min/max bounds (feeds step 43 height-bound skip)
+  let minH=32767,maxH=-32768;
+  for(let lz=0;lz<V2_SEC_SZ;lz++){
+    const row=lz<<5;
+    for(let lx=0;lx<V2_SEC_SZ;lx++){
+      const idx=row|lx,h=tile.surfH[idx];
+      col.hm[idx]=h;
+      if(h<minH)minH=h;
+      if(h>maxH)maxH=h;
+    }
+  }
+  col.minH=minH;col.maxH=maxH;
+  // Fill stone in vertical runs per section, then top soil/surface layers, then water up to sea level
+  for(let sy=0;sy<col.nsy;sy++){
+    const y0=sy<<5,y1=y0+31;
+    if(y1<zb)continue; // bottom zone reserved empty (step 71 / 101)
+    if(y0>Math.max(maxH,wl))continue; // strictly above terrain & sea level -> stays uniform air (trick 14)
+    const sec=col.secs[sy];
+    // Fast path: entirely below minH-4 and above zb -> uniform solid stone
+    if(y0>zb&&y1<minH-4){
+      sec.kind=1;sec.uni=V2_BLK_STONE;sec.blocks=null;sec.solid.fill(0xFFFFFFFF);
+      continue;
+    }
+    const b=v2SecEnsureDense(sec),sMask=sec.solid;
+    for(let lz=0;lz<V2_SEC_SZ;lz++){
+      const row=lz<<5;
+      for(let lx=0;lx<V2_SEC_SZ;lx++){
+        const idx=row|lx,h=col.hm[idx],topBlk=tile.topBlock[idx];
+        const colIdx=(lx<<5)|lz,base=colIdx<<5;
+        const startY=Math.max(y0,zb),endY=Math.min(y1,h);
+        let mask=sMask[colIdx];
+        // Stone run
+        const stoneTop=Math.min(endY,h-4);
+        for(let y=startY;y<=stoneTop;y++){
+          const ly=y&31;
+          b[base|ly]=(y===zb?V2_BLK_BEDROCK:V2_BLK_STONE);
+          mask|=(1<<ly);
+        }
+        // Sub-surface filler (dirt or gravel)
+        const subBot=Math.max(startY,h-3),subTop=Math.min(endY,h-1);
+        const subBlk=(topBlk===V2_BLK_GRAVEL?V2_BLK_GRAVEL:topBlk===V2_BLK_STONE?V2_BLK_STONE:V2_BLK_DIRT);
+        for(let y=subBot;y<=subTop;y++){
+          const ly=y&31;
+          b[base|ly]=(y===zb?V2_BLK_BEDROCK:subBlk);
+          mask|=(1<<ly);
+        }
+        // Top block (step 38)
+        if(h>=y0&&h<=y1&&h>=zb){
+          const ly=h&31;
+          b[base|ly]=(h===zb?V2_BLK_BEDROCK:topBlk);
+          mask|=(1<<ly);
+        }
+        // Sea level ocean water fill
+        if(h<wl&&wl>=y0){
+          const wBot=Math.max(y0,h+1),wTop=Math.min(y1,wl);
+          for(let y=wBot;y<=wTop;y++){
+            const ly=y&31;
+            b[base|ly]=V2_BLK_WATER;
+            mask&=~(1<<ly);
+          }
+        }
+        sMask[colIdx]=mask;
+      }
+    }
+  }
+  return col;
+}
+function v2UndergroundPass(col,seed,worldW,opts){
+  // Hook point for caves (steps 41-42), ores/oil (step 46), aquifers (step 51), cave biomes (step 53)
+  return col;
+}
+function generateColumn(cx,cz,cfg){
+  const sd=(cfg&&cfg.seed!==undefined)?cfg.seed|0:42;
+  const ww=(cfg&&cfg.W)?cfg.W|0:640;
+  const col=v2CreateEmptyColumn(cx,cz,cfg);
+  v2SurfacePass(col,sd,ww,cfg);
+  if(!(cfg&&cfg.surfaceOnly))v2UndergroundPass(col,sd,ww,cfg);
+  v2ColCollapseUniform(col);
+  return col;
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

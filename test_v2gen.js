@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook, v2GetRiverWaterLevel, V2_RIVER_STILL_MODE, v2GetSurfaceMaterial, v2FillTileSurface };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook, v2GetRiverWaterLevel, V2_RIVER_STILL_MODE, v2GetSurfaceMaterial, v2FillTileSurface, V2_ZB, V2_WL, V2_H, V2_NSY, v2ColGetBlock, v2ColSetBlock, generateColumn };');
 const D = fn();
 
 // Step 28 checks
@@ -295,5 +295,45 @@ if (process.argv.includes('--fp')) {
   }
   if (s38Seam !== 0 || tileDiffs !== 0) throw new Error('Step 38 diffs: seam=' + s38Seam + ' tile=' + tileDiffs);
   console.log('Step 38 PASSED (seamDiffs=0, tileDiffs=0, mats=' + JSON.stringify(mats) + ', fp640=' + fpSurf.toString(16).padStart(8, '0') + ')');
+}
+
+// Step 39: Column generator (pure, 384 high / 12 sections, ZB=32 finalised, seam & order-independent)
+{
+  function hashCol(col) {
+    let h = fnvInit();
+    for (let i = 0; i < 1024; i++) h = fnvStep(h, col.hm[i]);
+    for (let sy = 0; sy < col.nsy; sy++) {
+      const s = col.secs[sy];
+      h = fnvStep(h, s.kind);
+      h = fnvStep(h, s.uni);
+      if (s.blocks) {
+        for (let i = 0; i < 32768; i += 16) h = fnvStep(h, s.blocks[i]);
+      }
+      for (let i = 0; i < 1024; i += 4) h = fnvStep(h, s.solid[i]);
+    }
+    return h >>> 0;
+  }
+  const c0 = D.generateColumn(0, 0, { W: 640, H: 384, seed: 42 });
+  const cW = D.generateColumn(20, 0, { W: 640, H: 384, seed: 42 }); // wraps to cx=0
+  const cNeg = D.generateColumn(-1, 0, { W: 640, H: 384, seed: 42 });
+  const cEnd = D.generateColumn(19, 0, { W: 640, H: 384, seed: 42 }); // wraps to cx=-1
+  if (hashCol(c0) !== hashCol(cW) || hashCol(cNeg) !== hashCol(cEnd)) {
+    throw new Error('Step 39 seam column mismatch');
+  }
+  // Bottom zone (section 0: y=0..31) must be completely empty air; y=32 bedrock
+  if (c0.secs[0].kind !== 0 || c0.secs[0].uni !== 0) throw new Error('Step 39 bottom zone not empty');
+  if (D.v2ColGetBlock(c0, 0, D.V2_ZB, 0) !== 4) throw new Error('Step 39 missing bedrock at ZB=32');
+  // Order independence check
+  D.v2ClearTileCache();
+  const hFwd = hashCol(D.generateColumn(5, 7, { W: 640, H: 384, seed: 42 }));
+  D.v2ClearTileCache();
+  D.generateColumn(12, 3, { W: 640, H: 384, seed: 42 });
+  const hRev = hashCol(D.generateColumn(5, 7, { W: 640, H: 384, seed: 42 }));
+  if (hFwd !== hRev) throw new Error('Step 39 order-independence failure');
+  // 20,480x384 seam window check
+  const p0 = D.generateColumn(0, 0, { W: 20480, H: 384, seed: 42 });
+  const pW = D.generateColumn(640, 0, { W: 20480, H: 384, seed: 42 });
+  if (hashCol(p0) !== hashCol(pW)) throw new Error('Step 39 20,480 seam mismatch');
+  console.log('Step 39 PASSED (ZB=' + D.V2_ZB + ', H=' + D.V2_H + ', bottomEmpty=true, seamDiffs=0, orderDiffs=0, fp640_c0=' + hashCol(c0).toString(16).padStart(8, '0') + ', fp20k_c0=' + hashCol(p0).toString(16).padStart(8, '0') + ')');
 }
 
