@@ -1087,6 +1087,30 @@ function getTerrainHeight(x,z,seed,worldW,stepSize){
   }
   return h;
 }
+// ---------- river field (step 35, tiling ridged zero-crossing noise, hook layer) ----------
+const V2_RIVER_WIDTH_Q16=3600; // |noise| < threshold -> river channel
+const V2_RIVER_MAX_DEPTH=7;
+function v2RiverField(seed,x,z,worldW,stepSize){
+  // Continuous tiling 2D fBm zero-crossing (|n| near 0) -> meandering rivers with no cell reach limit
+  const bp=v2ShapeBasePeriod(worldW)*2;
+  const w=v2DomainWarp(seed,x,z,worldW,stepSize||1);
+  const n=v2Fbm2(seed,w[0],w[1],worldW,bp,v2OctavesForStep(3,stepSize||1),313);
+  return Math.abs(n)|0;
+}
+function v2RiverDepth(seed,x,z,worldW,stepSize){
+  const d=v2RiverField(seed,x,z,worldW,stepSize);
+  if(d>=V2_RIVER_WIDTH_Q16)return 0;
+  const t=FP_ONE-Math.trunc((d*FP_ONE)/V2_RIVER_WIDTH_Q16);
+  const carve=fpFade(t);
+  return Math.max(0,Math.trunc((carve*V2_RIVER_MAX_DEPTH)/FP_ONE));
+}
+function v2RiverHeightHook(h,x,z,seed,worldW,stepSize){
+  if(h<=128)return h; // don't carve below sea level
+  const depth=v2RiverDepth(seed,x,z,worldW,stepSize);
+  if(depth<=0)return h;
+  return Math.max(122,h-depth);
+}
+V2_HEIGHT_HOOKS.rivers=v2RiverHeightHook;
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

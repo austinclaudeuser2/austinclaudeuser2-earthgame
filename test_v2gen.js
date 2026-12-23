@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook };');
 const D = fn();
 
 // Step 28 checks
@@ -212,13 +212,39 @@ if (process.argv.includes('--fp')) {
 
 // Step 34: Terrain height & empty hook layer matches raw height everywhere, fixed order
 {
+  const savedRivers = D.V2_HEIGHT_HOOKS.rivers;
+  D.V2_HEIGHT_HOOKS.rivers = null;
   let hookDiffs = 0;
   for (let z = 0; z < 640; z += 16) for (let x = 0; x < 640; x += 16) {
     if (D.getTerrainHeight(x, z, 42, 640, 1) !== D.getRawHeight(x, z, 42, 640, 1)) hookDiffs++;
   }
+  D.V2_HEIGHT_HOOKS.rivers = savedRivers;
   if (hookDiffs !== 0) throw new Error('Step 34 empty-hook diffs: ' + hookDiffs);
   const expectedOrder = ['structures', 'roads', 'rivers', 'lakes'];
   if (D.V2_HEIGHT_HOOK_ORDER.join(',') !== expectedOrder.join(',')) throw new Error('Step 34 hook order mismatch');
   console.log('Step 34 PASSED (emptyHookDiffs=0, order=' + D.V2_HEIGHT_HOOK_ORDER.join('->') + ')');
+}
+
+// Step 35: River field seam alignment and inland carving
+{
+  let rSeam = 0;
+  for (const worldW of [640, 20480]) {
+    for (let i = -16; i <= 16; i++) {
+      const z = i * 23;
+      if (D.v2RiverDepth(42, i, z, worldW, 1) !== D.v2RiverDepth(42, i + worldW, z, worldW, 1)) rSeam++;
+      if (D.v2RiverDepth(42, z, i, worldW, 1) !== D.v2RiverDepth(42, z, i + worldW, worldW, 1)) rSeam++;
+      if (D.getTerrainHeight(i, z, 42, worldW, 1) !== D.getTerrainHeight(i + worldW, z, 42, worldW, 1)) rSeam++;
+    }
+  }
+  if (rSeam !== 0) throw new Error('Step 35 river seam diffs: ' + rSeam);
+  let carved = 0, fpRiver = fnvInit();
+  for (let z = 0; z < 640; z += 4) for (let x = 0; x < 640; x += 4) {
+    const raw = D.getRawHeight(x, z, 42, 640, 1);
+    const th = D.getTerrainHeight(x, z, 42, 640, 1);
+    if (th < raw) carved++;
+    fpRiver = fnvStep(fpRiver, th);
+  }
+  if (carved === 0) throw new Error('Step 35 carved zero river samples');
+  console.log('Step 35 PASSED (0 seam diffs; carved=' + carved + '; fp640=' + fpRiver.toString(16).padStart(8, '0') + ')');
 }
 

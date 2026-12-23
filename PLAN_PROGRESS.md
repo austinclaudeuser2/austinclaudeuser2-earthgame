@@ -188,6 +188,13 @@ Last updated: 2026-12-23
   - Math scan PASSED (`61` allowed `Math.*`, `0` banned, `0` `**`).
   - `emptyHookDiffs=0`, `order=structures->roads->rivers->lakes`.
 
+### Step 35: River field (DONE)
+- Added continuous tiling zero-crossing river field (`V2_RIVER_WIDTH_Q16 = 3600`, `V2_RIVER_MAX_DEPTH = 7`, `v2RiverField`, `v2RiverDepth`, `v2RiverHeightHook`) inside `// ==V2GEN==` and registered it on `V2_HEIGHT_HOOKS.rivers`.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`66` allowed `Math.*`, `0` banned, `0` `**`).
+  - `0` seam diffs across `640` and `20,480`; `carved=1,478`, `fp640=3a0a7fad`.
+
+
 
 
 
