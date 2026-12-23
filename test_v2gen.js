@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook, v2GetRiverWaterLevel };');
 const D = fn();
 
 // Step 28 checks
@@ -246,5 +246,28 @@ if (process.argv.includes('--fp')) {
   }
   if (carved === 0) throw new Error('Step 35 carved zero river samples');
   console.log('Step 35 PASSED (0 seam diffs; carved=' + carved + '; fp640=' + fpRiver.toString(16).padStart(8, '0') + ')');
+}
+
+// Step 36: Level river water never sits above neighbouring banks, seam exact
+{
+  let aboveBank = 0, wetCells = 0, s36Seam = 0;
+  for (let z = 0; z < 640; z += 4) for (let x = 0; x < 640; x += 4) {
+    const wl = D.v2GetRiverWaterLevel(x, z, 42, 640, 1);
+    if (wl > 0) {
+      wetCells++;
+      for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        if (D.v2RiverDepth(42, x + dx, z + dz, 640, 1) === 0) {
+          const bankH = D.getTerrainHeight(x + dx, z + dz, 42, 640, 1);
+          if (wl > bankH) aboveBank++;
+        }
+      }
+    }
+  }
+  for (let i = -16; i <= 16; i++) {
+    const z = i * 19;
+    if (D.v2GetRiverWaterLevel(i, z, 42, 640, 1) !== D.v2GetRiverWaterLevel(i + 640, z, 42, 640, 1)) s36Seam++;
+  }
+  if (aboveBank !== 0 || s36Seam !== 0) throw new Error('Step 36 failed: aboveBank=' + aboveBank + ' seam=' + s36Seam);
+  console.log('Step 36 PASSED (wetCells=' + wetCells + ', aboveBank=0, seamDiffs=0)');
 }
 

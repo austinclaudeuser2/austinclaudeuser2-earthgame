@@ -1111,6 +1111,31 @@ function v2RiverHeightHook(h,x,z,seed,worldW,stepSize){
   return Math.max(122,h-depth);
 }
 V2_HEIGHT_HOOKS.rivers=v2RiverHeightHook;
+// ---------- level river water (step 36, never above banks, skips steep/high terrain) ----------
+const V2_RIVER_MAX_ALT=188,V2_RIVER_MAX_SLOPE=10;
+function v2GetRiverWaterLevel(x,z,seed,worldW,stepSize){
+  const sd=seed===undefined?42:seed|0,ww=worldW||640,st=stepSize|0||1;
+  const depth=v2RiverDepth(sd,x,z,ww,st);
+  if(depth<=0)return 0;
+  const rawHere=getRawHeight(x,z,sd,ww,st);
+  if(rawHere<=128)return 0; // ocean handles sea level
+  // Sample coarse bank neighbourhood (radius 4)
+  const r0=getRawHeight(x-4,z,sd,ww,st),r1=getRawHeight(x+4,z,sd,ww,st);
+  const r2=getRawHeight(x,z-4,sd,ww,st),r3=getRawHeight(x,z+4,sd,ww,st);
+  const minBank=Math.min(rawHere,r0,r1,r2,r3);
+  const maxBank=Math.max(rawHere,r0,r1,r2,r3);
+  if(minBank>V2_RIVER_MAX_ALT||maxBank-minBank>V2_RIVER_MAX_SLOPE)return 0;
+  // Compare against adjacent non-river banks (or raw height) so a river never sits above its banks
+  const rN0=getRawHeight(x-1,z,sd,ww,st),rN1=getRawHeight(x+1,z,sd,ww,st);
+  const rN2=getRawHeight(x,z-1,sd,ww,st),rN3=getRawHeight(x,z+1,sd,ww,st);
+  let surf=Math.min(minBank-1,rawHere-1);
+  if(v2RiverDepth(sd,x-1,z,ww,st)===0)surf=Math.min(surf,rN0);
+  if(v2RiverDepth(sd,x+1,z,ww,st)===0)surf=Math.min(surf,rN1);
+  if(v2RiverDepth(sd,x,z-1,ww,st)===0)surf=Math.min(surf,rN2);
+  if(v2RiverDepth(sd,x,z+1,ww,st)===0)surf=Math.min(surf,rN3);
+  const bed=Math.max(122,rawHere-depth);
+  return(surf>bed&&surf>=128)?surf:0;
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

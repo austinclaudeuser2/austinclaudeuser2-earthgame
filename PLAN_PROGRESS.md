@@ -194,6 +194,14 @@ Last updated: 2026-12-23
   - Math scan PASSED (`66` allowed `Math.*`, `0` banned, `0` `**`).
   - `0` seam diffs across `640` and `20,480`; `carved=1,478`, `fp640=3a0a7fad`.
 
+### Step 36: Level river water (DONE)
+- Added `v2GetRiverWaterLevel(x, z, seed, worldW, stepSize)` inside `// ==V2GEN==` with `V2_RIVER_MAX_ALT = 188` and `V2_RIVER_MAX_SLOPE = 10`.
+- Samples a coarse 4-block neighbourhood plus adjacent non-river banks so river water is never above its banks, and skips steep or high terrain.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`74` allowed `Math.*`, `0` banned, `0` `**`).
+  - `wetCells=833`, `aboveBank=0`, `seamDiffs=0`.
+
+
 
 
 
