@@ -176,5 +176,12 @@ Last updated: 2026-12-23
   - `0` seam diffs across `640` and `20,480`.
   - `biomesSeen=10/11`, `blended=17,137`, `fp640=b5c745f2`. Safari iPhone parity deferred to next iPhone run.
 
+### Step 33: Raw height (DONE)
+- Added pure shared 32x32 2D tile cache (`v2GetRawTile`, `v2ClearTileCache`, LRU max 128 tiles) storing `rawH`, `minH`, `maxH`, `biomeId`, `biomeSec`, `biomeBlend`, and `biomeR/G/B`, plus `getRawHeight(x, z, seed, worldW, stepSize)` inside `// ==V2GEN==`.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`61` allowed `Math.*`, `0` banned, `0` `**`).
+  - `orderDiffs=0`, `directDiffs=0`, `wrappedTileShared=true`, `tileMinMax=140..142`.
+
+
 
 

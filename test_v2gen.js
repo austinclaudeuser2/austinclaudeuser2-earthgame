@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight };');
 const D = fn();
 
 // Step 28 checks
@@ -188,5 +188,25 @@ if (process.argv.includes('--fp')) {
   const seen = [...counts].filter(c => c > 0).length;
   if (seen < 4) throw new Error('Step 32 too few biomes seen: ' + seen);
   console.log('Step 32 PASSED (0 seam diffs; biomesSeen=' + seen + '/' + counts.length + '; blended=' + blended + '; fp640=' + fp640.toString(16).padStart(8, '0') + ')');
+}
+
+// Step 33: Raw height & shared 2D tile cache (order-independent, exact match vs v2ShapeHeight)
+{
+  const pts = [];
+  for (let z = -32; z < 96; z += 7) for (let x = -32; x < 96; x += 11) pts.push([x, z]);
+  D.v2ClearTileCache();
+  const fwd = pts.map(([x, z]) => D.getRawHeight(x, z, 42, 640, 1));
+  D.v2ClearTileCache();
+  const rev = [...pts].reverse().map(([x, z]) => D.getRawHeight(x, z, 42, 640, 1)).reverse();
+  let orderDiffs = 0, directDiffs = 0;
+  for (let i = 0; i < pts.length; i++) {
+    if (fwd[i] !== rev[i]) orderDiffs++;
+    if (fwd[i] !== D.v2ShapeHeight(42, pts[i][0], pts[i][1], 640, 1)) directDiffs++;
+  }
+  if (orderDiffs !== 0 || directDiffs !== 0) throw new Error('Step 33 diffs: order=' + orderDiffs + ' direct=' + directDiffs);
+  const t0 = D.v2GetRawTile(42, 0, 0, 640, 1);
+  const t1 = D.v2GetRawTile(42, 20, 20, 640, 1); // wraps to (0,0) on 640
+  if (t0 !== t1) throw new Error('Step 33 wrapped tile cache miss');
+  console.log('Step 33 PASSED (orderDiffs=0, directDiffs=0, wrappedTileShared=true, tileMinMax=' + t0.minH + '..' + t0.maxH + ')');
 }
 

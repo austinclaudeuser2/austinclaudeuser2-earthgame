@@ -1017,6 +1017,63 @@ function v2GetBiomeFromShape(s){
 function getBiome(x,z,seed,worldW,stepSize){
   return v2GetBiomeFromShape(v2ShapeSample(seed===undefined?42:seed,x,z,worldW||640,stepSize||1));
 }
+// ---------- raw height & shared 2D tile cache (step 33, pure memoisation) ----------
+const V2_TILE_SZ=32,V2_TILE_AREA=V2_TILE_SZ*V2_TILE_SZ,V2_TILE_CACHE_MAX=128;
+const _v2TileCache=new Map(); // keyed by "seed:worldW:step:tx:tz"
+function v2ClearTileCache(){_v2TileCache.clear();}
+function v2GetRawTile(seed,tx,tz,worldW,stepSize){
+  const sd=seed===undefined?42:seed|0;
+  const ww=worldW||640,st=stepSize|0||1;
+  const span=V2_TILE_SZ*st;
+  const tilesPerAxis=Math.max(1,Math.trunc(ww/span));
+  const wtx=v2Mod(tx|0,tilesPerAxis),wtz=v2Mod(tz|0,tilesPerAxis);
+  const key=sd+':'+ww+':'+st+':'+wtx+':'+wtz;
+  const hit=_v2TileCache.get(key);
+  if(hit){
+    // LRU touch
+    _v2TileCache.delete(key);
+    _v2TileCache.set(key,hit);
+    return hit;
+  }
+  const rawH=new Int16Array(V2_TILE_AREA);
+  const biomeId=new Uint8Array(V2_TILE_AREA);
+  const biomeSec=new Uint8Array(V2_TILE_AREA);
+  const biomeBlend=new Uint16Array(V2_TILE_AREA);
+  const biomeR=new Uint8Array(V2_TILE_AREA);
+  const biomeG=new Uint8Array(V2_TILE_AREA);
+  const biomeB=new Uint8Array(V2_TILE_AREA);
+  let minH=32767,maxH=-32768;
+  const ox=wtx*span,oz=wtz*span;
+  for(let lz=0;lz<V2_TILE_SZ;lz++){
+    const wz=oz+lz*st,row=lz*V2_TILE_SZ;
+    for(let lx=0;lx<V2_TILE_SZ;lx++){
+      const wx=ox+lx*st,idx=row+lx;
+      const s=v2ShapeSample(sd,wx,wz,ww,st);
+      const bm=v2GetBiomeFromShape(s);
+      rawH[idx]=s.baseH;
+      if(s.baseH<minH)minH=s.baseH;
+      if(s.baseH>maxH)maxH=s.baseH;
+      biomeId[idx]=bm.id;biomeSec[idx]=bm.secId;biomeBlend[idx]=bm.blendQ16;
+      biomeR[idx]=bm.r;biomeG[idx]=bm.g;biomeB[idx]=bm.b;
+    }
+  }
+  const tile={tx:wtx,tz:wtz,step:st,worldW:ww,rawH,minH,maxH,biomeId,biomeSec,biomeBlend,biomeR,biomeG,biomeB};
+  _v2TileCache.set(key,tile);
+  if(_v2TileCache.size>V2_TILE_CACHE_MAX){
+    const oldest=_v2TileCache.keys().next().value;
+    _v2TileCache.delete(oldest);
+  }
+  return tile;
+}
+function getRawHeight(x,z,seed,worldW,stepSize){
+  const sd=seed===undefined?42:seed|0,ww=worldW||640,st=stepSize|0||1;
+  const wx=v2Mod(Math.floor(x),ww),wz=v2Mod(Math.floor(z),ww);
+  const span=V2_TILE_SZ*st;
+  const tx=Math.floor(wx/span),tz=Math.floor(wz/span);
+  const tile=v2GetRawTile(sd,tx,tz,ww,st);
+  const lx=Math.floor((wx-tx*span)/st)&31,lz=Math.floor((wz-tz*span)/st)&31;
+  return tile.rawH[lz*V2_TILE_SZ+lx];
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;
