@@ -146,3 +146,16 @@ Last updated: 2026-12-23
 - **Verification Results (Node, `test_v2gen.js`)**:
   - Math scan PASSED (`33` allowed `Math.*` calls, `0` banned, `0` `**`).
   - `0` seam diffs across `640` and `20,480` for 2D, 3D, fBm, and ridged noise.
+
+### Step 30: Noise fingerprints (DONE)
+- Recorded deterministic FNV-1a noise fingerprints in `test_v2gen.js` (`--fp`) covering the whole `640x640` world (fBm stride 1, ridged & 3D stride 4) and `20,480x20,480` sampled windows (four `512x512` seam/interior windows at stride 4 plus 32 seeded `128x128` windows from `SAMPLE_WIN_SEED = 20261110` at stride 8).
+- **Recorded Fingerprints (seed 42)**:
+  - `world640_fbm_full`: `b8daf423`
+  - `world640_ridged_s4`: `bddb1153`
+  - `world640_noise3_s4`: `09274de7`
+  - `world20k_4win_s4`: `corner_0_0` (`fbm: d89a5d53`, `ridged: 08353959`), `x_seam_mid` (`fbm: 94056fb0`, `ridged: 0cb06c4d`), `z_seam_mid` (`fbm: d4cef733`, `ridged: 787e2185`), `interior` (`fbm: 371b3141`, `ridged: db32de9e`)
+  - `world20k_32seeded_s8`: `8ba17547`
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`33` allowed `Math.*`, `0` banned, `0` `**`).
+  - Step 30 PASSED (exact match across all fingerprints). Safari iPhone parity check deferred to next iPhone run.
+

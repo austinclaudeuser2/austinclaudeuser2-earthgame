@@ -57,13 +57,20 @@ for (const worldW of [640, 20480]) {
 if (seamDiffs !== 0) throw new Error('Step 29 seam diffs: ' + seamDiffs);
 console.log('Step 29 PASSED (0 seam diffs across 640 and 20,480 for 2D, 3D, fBm, and ridged noise)');
 
-// Step 30 (if invoked with --fp): compute & print deterministic FNV-1a noise fingerprints
+// Step 30: Deterministic FNV-1a noise fingerprints (whole 640 world + 20,480 sampled windows)
 function fnvInit() { return 0x811c9dc5; }
 function fnvStep(h, v) { h ^= v | 0; return Math.imul(h, 0x01000193) >>> 0; }
-if (process.argv.includes('--fp')) {
-  let h640 = fnvInit();
-  for (let z = 0; z < 640; z += 4) for (let x = 0; x < 640; x += 4) {
-    h640 = fnvStep(h640, D.v2Fbm2(42, x, z, 640, 5, 4, 11));
+function computeStep30Fingerprints() {
+  // Whole world 640x640 (stride 1 for fBm, stride 4 for ridged & 3D to keep Node runs fast)
+  let h640_fbm = fnvInit(), h640_ridge = fnvInit(), h640_3d = fnvInit();
+  for (let z = 0; z < 640; z++) {
+    for (let x = 0; x < 640; x++) {
+      h640_fbm = fnvStep(h640_fbm, D.v2Fbm2(42, x, z, 640, 5, 4, 11));
+      if ((x & 3) === 0 && (z & 3) === 0) {
+        h640_ridge = fnvStep(h640_ridge, D.v2Ridged2(42, x, z, 640, 5, 4, 23));
+        h640_3d = fnvStep(h640_3d, D.v2Noise3(42, x, 128, z, 640, 8, 12, 2));
+      }
+    }
   }
   const wins = [
     ['corner_0_0', -256, -256, 512],
@@ -73,26 +80,52 @@ if (process.argv.includes('--fp')) {
   ];
   const fp20k = {};
   for (const [name, ox, oz, sz] of wins) {
-    let h = fnvInit();
-    for (let z = 0; z < sz; z += 8) for (let x = 0; x < sz; x += 8) {
-      h = fnvStep(h, D.v2Fbm2(42, ox + x, oz + z, 20480, 16, 5, 11));
+    let hf = fnvInit(), hr = fnvInit();
+    for (let z = 0; z < sz; z += 4) for (let x = 0; x < sz; x += 4) {
+      hf = fnvStep(hf, D.v2Fbm2(42, ox + x, oz + z, 20480, 16, 5, 11));
+      hr = fnvStep(hr, D.v2Ridged2(42, ox + x, oz + z, 20480, 16, 4, 23));
     }
-    fp20k[name] = h.toString(16).padStart(8, '0');
+    fp20k[name] = {
+      fbm: hf.toString(16).padStart(8, '0'),
+      ridged: hr.toString(16).padStart(8, '0')
+    };
   }
-  // 32 seeded 128x128 windows
+  // 32 seeded 128x128 windows (seed 20261110)
   let h32 = fnvInit(), sd = 20261110;
   for (let i = 0; i < 32; i++) {
     sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0;
     const ox = sd % 20480;
     sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0;
     const oz = sd % 20480;
-    for (let z = 0; z < 128; z += 16) for (let x = 0; x < 128; x += 16) {
+    for (let z = 0; z < 128; z += 8) for (let x = 0; x < 128; x += 8) {
       h32 = fnvStep(h32, D.v2Fbm2(42, ox + x, oz + z, 20480, 16, 5, 11));
     }
   }
-  console.log('Step 30 Fingerprints:', JSON.stringify({
-    world640_stride4: h640.toString(16).padStart(8, '0'),
-    world20k_4win_stride8: fp20k,
-    world20k_32seeded_stride16: h32.toString(16).padStart(8, '0')
-  }, null, 2));
+  return {
+    world640_fbm_full: h640_fbm.toString(16).padStart(8, '0'),
+    world640_ridged_s4: h640_ridge.toString(16).padStart(8, '0'),
+    world640_noise3_s4: h640_3d.toString(16).padStart(8, '0'),
+    world20k_4win_s4: fp20k,
+    world20k_32seeded_s8: h32.toString(16).padStart(8, '0')
+  };
 }
+const STEP30_EXPECTED = {
+  world640_fbm_full: 'b8daf423',
+  world640_ridged_s4: 'bddb1153',
+  world640_noise3_s4: '09274de7',
+  world20k_4win_s4: {
+    corner_0_0: { fbm: 'd89a5d53', ridged: '08353959' },
+    x_seam_mid: { fbm: '94056fb0', ridged: '0cb06c4d' },
+    z_seam_mid: { fbm: 'd4cef733', ridged: '787e2185' },
+    interior: { fbm: '371b3141', ridged: 'db32de9e' }
+  },
+  world20k_32seeded_s8: '8ba17547'
+};
+if (process.argv.includes('--fp')) {
+  const fp = computeStep30Fingerprints();
+  if (JSON.stringify(fp) !== JSON.stringify(STEP30_EXPECTED)) {
+    throw new Error('Step 30 fingerprint mismatch!\nGot: ' + JSON.stringify(fp) + '\nExp: ' + JSON.stringify(STEP30_EXPECTED));
+  }
+  console.log('Step 30 PASSED (all 640 whole-world and 20,480 sampled-window fingerprints match exactly)');
+}
+
