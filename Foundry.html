@@ -789,6 +789,89 @@ function dPow(b,e){
   if(b<0)return 0;
   return dExp(e*dLog(b));
 }
+// ---------- tiling 2D & 3D noise (step 29, i32 Q16 fixed-point) ----------
+// All octave periods are integers dividing worldW, guaranteeing bit-exact wrap at both X and Z seams.
+function v2Hash2(seed,ix,iz,salt){
+  let h=(Math.imul(seed|0,374761393)+Math.imul(ix|0,668265263)+Math.imul(iz|0,2147483647)+Math.imul(salt|0,1274126177))|0;
+  h=Math.imul(h^(h>>>13),1274126177);
+  h=h^(h>>>16);
+  return h&0xFFFF; // [0..65535] Q16
+}
+function v2Hash3(seed,ix,iy,iz,salt){
+  let h=(Math.imul(seed|0,374761393)+Math.imul(ix|0,668265263)+Math.imul(iy|0,1442695041)+Math.imul(iz|0,2246822519)+Math.imul(salt|0,1274126177))|0;
+  h=Math.imul(h^(h>>>13),1274126177);
+  h=h^(h>>>16);
+  return h&0xFFFF;
+}
+function v2Mod(v,m){const r=v%m;return r<0?r+m:r;}
+function v2Noise2(seed,x,z,worldW,period,salt){
+  // Map world coordinate x in [0..worldW) to Q16 lattice coord in [0..period*FP_ONE)
+  const wx=v2Mod(x,worldW),wz=v2Mod(z,worldW);
+  const ux=Math.floor((wx*period*FP_ONE)/worldW);
+  const uz=Math.floor((wz*period*FP_ONE)/worldW);
+  const x0=v2Mod(ux>>>FP_SHIFT,period),x1=(x0+1)%period;
+  const z0=v2Mod(uz>>>FP_SHIFT,period),z1=(z0+1)%period;
+  const fx=fpFade(ux&FP_MASK),fz=fpFade(uz&FP_MASK);
+  const v00=v2Hash2(seed,x0,z0,salt),v10=v2Hash2(seed,x1,z0,salt);
+  const v01=v2Hash2(seed,x0,z1,salt),v11=v2Hash2(seed,x1,z1,salt);
+  const a=fpLerp(v00,v10,fx),b=fpLerp(v01,v11,fx);
+  return((fpLerp(a,b,fz)<<1)-FP_ONE)|0; // signed Q16 [-65536..65536]
+}
+function v2Noise3(seed,x,y,z,worldW,periodXZ,periodY,salt){
+  const wx=v2Mod(x,worldW),wz=v2Mod(z,worldW);
+  const ux=Math.floor((wx*periodXZ*FP_ONE)/worldW);
+  const uz=Math.floor((wz*periodXZ*FP_ONE)/worldW);
+  const uy=Math.floor(y*periodY*FP_ONE/384);
+  const x0=v2Mod(ux>>>FP_SHIFT,periodXZ),x1=(x0+1)%periodXZ;
+  const z0=v2Mod(uz>>>FP_SHIFT,periodXZ),z1=(z0+1)%periodXZ;
+  const y0=uy>>FP_SHIFT,y1=y0+1;
+  const fx=fpFade(ux&FP_MASK),fy=fpFade(uy&FP_MASK),fz=fpFade(uz&FP_MASK);
+  const c000=v2Hash3(seed,x0,y0,z0,salt),c100=v2Hash3(seed,x1,y0,z0,salt);
+  const c010=v2Hash3(seed,x0,y1,z0,salt),c110=v2Hash3(seed,x1,y1,z0,salt);
+  const c001=v2Hash3(seed,x0,y0,z1,salt),c101=v2Hash3(seed,x1,y0,z1,salt);
+  const c011=v2Hash3(seed,x0,y1,z1,salt),c111=v2Hash3(seed,x1,y1,z1,salt);
+  const x00=fpLerp(c000,c100,fx),x10=fpLerp(c010,c110,fx);
+  const x01=fpLerp(c001,c101,fx),x11=fpLerp(c011,c111,fx);
+  const y0v=fpLerp(x00,x10,fy),y1v=fpLerp(x01,x11,fy);
+  return((fpLerp(y0v,y1v,fz)<<1)-FP_ONE)|0;
+}
+function v2Fbm2(seed,x,z,worldW,basePeriod,octaves,salt){
+  let sum=0,amp=FP_ONE,norm=0,p=basePeriod|0;
+  for(let o=0;o<octaves;o++){
+    sum+=fpMul64(v2Noise2(seed,x,z,worldW,p,salt+o*31),amp);
+    norm+=amp;amp>>=1;p<<=1;
+  }
+  return norm>0?Math.trunc((sum*FP_ONE)/norm)|0:0;
+}
+function v2Fbm2EarlyOut(seed,x,z,worldW,basePeriod,octaves,threshold,salt){
+  // Trick 37: exact early-out when remaining octaves cannot cross threshold
+  let sum=0,amp=FP_ONE,norm=0,p=basePeriod|0;
+  const totalNorm=(FP_ONE<<(octaves))-(FP_ONE>>(0));
+  let rem=(FP_ONE<<1)-(FP_ONE>>(octaves-1));
+  const target=Math.trunc((threshold*rem)/FP_ONE);
+  for(let o=0;o<octaves;o++){
+    const n=v2Noise2(seed,x,z,worldW,p,salt+o*31);
+    sum+=fpMul64(n,amp);
+    rem-=amp;norm+=amp;amp>>=1;p<<=1;
+    if(sum+rem<target||sum-rem>target)return Math.trunc((sum*FP_ONE)/norm)|0;
+  }
+  return norm>0?Math.trunc((sum*FP_ONE)/norm)|0:0;
+}
+function v2Ridged2(seed,x,z,worldW,basePeriod,octaves,salt){
+  // Derivative-damped ridged noise (Q16 [0..FP_ONE]): sharp ridges, calmer steep slopes
+  let sum=0,amp=FP_ONE,norm=0,weight=FP_ONE,p=basePeriod|0;
+  for(let o=0;o<octaves;o++){
+    const n=v2Noise2(seed,x,z,worldW,p,salt+o*37);
+    let r=FP_ONE-Math.abs(n);if(r<0)r=0;
+    r=fpMul64(r,r);
+    const wv=fpMul64(r,weight);
+    sum+=fpMul64(wv,amp);
+    norm+=amp;
+    weight=Math.min(FP_ONE,Math.max(FP_ONE>>3,wv<<1));
+    amp>>=1;p<<=1;
+  }
+  return norm>0?Math.trunc((sum*FP_ONE)/norm)|0:0;
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

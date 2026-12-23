@@ -18,10 +18,12 @@ if (banned.length) throw new Error('Banned Math calls in V2GEN: ' + banned.join(
 if (/\*\*/.test(v2Code.replace(/\/\/.*$/gm, ''))) throw new Error('Banned ** operator in V2GEN');
 console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed; 0 ** operators)');
 
-// 3. Evaluate V2GEN with WRAP helpers and run Step 28 tests
+// 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2 };');
 const D = fn();
+
+// Step 28 checks
 const inputs = [-100, -3.14159, -1.5, -0.5, 0, 0.5, 1.0, 1.57079, 3.14159, 100];
 let maxSinErr = 0, maxCosErr = 0, maxAtanErr = 0, maxExpErr = 0, maxLogErr = 0;
 for (const x of inputs) {
@@ -35,10 +37,62 @@ for (const x of [-5, -1, 0, 0.5, 1, 3]) {
 for (const x of [0.1, 0.5, 1, 2, 10, 1000]) {
   maxLogErr = Math.max(maxLogErr, Math.abs(D.dLog(x) - Math.log(x)));
 }
-console.log('DMATH_MODE:', D.DMATH_MODE);
-console.log('Max errors: sin=' + maxSinErr.toExponential(2), 'cos=' + maxCosErr.toExponential(2), 'atan2=' + maxAtanErr.toExponential(2), 'exp(rel)=' + maxExpErr.toExponential(2), 'log=' + maxLogErr.toExponential(2));
-console.log('fpFade(0/half/1):', D.fpFade(0), D.fpFade(D.FP_ONE >> 1), D.fpFade(D.FP_ONE));
 if (maxSinErr > 1e-6 || maxCosErr > 1e-6 || maxAtanErr > 1e-4 || maxExpErr > 1e-5 || maxLogErr > 1e-5) {
   throw new Error('Deterministic math accuracy exceeded tolerance');
 }
-console.log('ALL STEP 28 CHECKS PASSED');
+console.log('Step 28 PASSED (sin=' + maxSinErr.toExponential(2) + ', cos=' + maxCosErr.toExponential(2) + ', atan2=' + maxAtanErr.toExponential(2) + ', exp=' + maxExpErr.toExponential(2) + ', log=' + maxLogErr.toExponential(2) + ')');
+
+// Step 29: Exact seam equality at 640 and 20,480
+let seamDiffs = 0;
+for (const worldW of [640, 20480]) {
+  for (let i = -16; i <= 16; i++) {
+    const z = i * 17;
+    if (D.v2Noise2(42, i, z, worldW, 8, 1) !== D.v2Noise2(42, i + worldW, z, worldW, 8, 1)) seamDiffs++;
+    if (D.v2Noise2(42, z, i, worldW, 8, 1) !== D.v2Noise2(42, z, i + worldW, worldW, 8, 1)) seamDiffs++;
+    if (D.v2Noise3(42, i, 128, z, worldW, 8, 12, 2) !== D.v2Noise3(42, i + worldW, 128, z, worldW, 8, 12, 2)) seamDiffs++;
+    if (D.v2Fbm2(42, i, z, worldW, 5, 4, 11) !== D.v2Fbm2(42, i + worldW, z, worldW, 5, 4, 11)) seamDiffs++;
+    if (D.v2Ridged2(42, z, i, worldW, 5, 4, 23) !== D.v2Ridged2(42, z, i + worldW, worldW, 5, 4, 23)) seamDiffs++;
+  }
+}
+if (seamDiffs !== 0) throw new Error('Step 29 seam diffs: ' + seamDiffs);
+console.log('Step 29 PASSED (0 seam diffs across 640 and 20,480 for 2D, 3D, fBm, and ridged noise)');
+
+// Step 30 (if invoked with --fp): compute & print deterministic FNV-1a noise fingerprints
+function fnvInit() { return 0x811c9dc5; }
+function fnvStep(h, v) { h ^= v | 0; return Math.imul(h, 0x01000193) >>> 0; }
+if (process.argv.includes('--fp')) {
+  let h640 = fnvInit();
+  for (let z = 0; z < 640; z += 4) for (let x = 0; x < 640; x += 4) {
+    h640 = fnvStep(h640, D.v2Fbm2(42, x, z, 640, 5, 4, 11));
+  }
+  const wins = [
+    ['corner_0_0', -256, -256, 512],
+    ['x_seam_mid', -256, 10240 - 256, 512],
+    ['z_seam_mid', 10240 - 256, -256, 512],
+    ['interior', 10240, 10240, 512]
+  ];
+  const fp20k = {};
+  for (const [name, ox, oz, sz] of wins) {
+    let h = fnvInit();
+    for (let z = 0; z < sz; z += 8) for (let x = 0; x < sz; x += 8) {
+      h = fnvStep(h, D.v2Fbm2(42, ox + x, oz + z, 20480, 16, 5, 11));
+    }
+    fp20k[name] = h.toString(16).padStart(8, '0');
+  }
+  // 32 seeded 128x128 windows
+  let h32 = fnvInit(), sd = 20261110;
+  for (let i = 0; i < 32; i++) {
+    sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0;
+    const ox = sd % 20480;
+    sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0;
+    const oz = sd % 20480;
+    for (let z = 0; z < 128; z += 16) for (let x = 0; x < 128; x += 16) {
+      h32 = fnvStep(h32, D.v2Fbm2(42, ox + x, oz + z, 20480, 16, 5, 11));
+    }
+  }
+  console.log('Step 30 Fingerprints:', JSON.stringify({
+    world640_stride4: h640.toString(16).padStart(8, '0'),
+    world20k_4win_stride8: fp20k,
+    world20k_32seeded_stride16: h32.toString(16).padStart(8, '0')
+  }, null, 2));
+}

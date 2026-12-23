@@ -139,3 +139,10 @@ Last updated: 2026-12-23
   - Max errors: `sin = 5.63e-8`, `cos = 5.63e-8`, `atan2 = 6.27e-8`, `exp(rel) = 1.54e-12`, `log = 1.01e-9`.
   - `fpFade(0 / half / 1)` = `0 / 32768 / 65536`.
   - Note: Safari iPhone timing comparison (fixed-point vs doubles) will be recorded on the next iPhone check.
+
+### Step 29: Tiling 2D and 3D noise (DONE)
+- Added exact tiling `i32` Q16 fixed-point noise functions inside `// ==V2GEN==`: `v2Hash2`, `v2Hash3`, `v2Mod`, `v2Noise2`, `v2Noise3`, `v2Fbm2`, `v2Fbm2EarlyOut` (Trick 37), and `v2Ridged2` (derivative-damped ridged noise).
+- All octave periods are integers dividing `worldW`, guaranteeing bit-exact wrap across both X and Z seams at both `640` and `20,480`.
+- **Verification Results (Node, `test_v2gen.js`)**:
+  - Math scan PASSED (`33` allowed `Math.*` calls, `0` banned, `0` `**`).
+  - `0` seam diffs across `640` and `20,480` for 2D, 3D, fBm, and ridged noise.
