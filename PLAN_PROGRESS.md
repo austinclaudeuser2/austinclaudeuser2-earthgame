@@ -1,6 +1,6 @@
 # Foundry Open World Plan — Progress Log
 
-Last updated: 2026-12-17
+Last updated: 2026-12-23
 
 ## Completed Steps (Verified in Headless Edge)
 
@@ -89,3 +89,14 @@ Last updated: 2026-12-17
 - Shader swaps tile 7 for opaque tile 19 beyond 48 blocks (`vDist`), so distant trees need no alpha test.
 - Headless Edge results: `cutMismatch: 0` across all 243 sections (178 have leaves, 375,349 cut-out quads), `faceMismatches: 0` for the opaque mesher (Step 19 test updated for leaf rules), no console errors, Baseline 5/5 (4.8 s).
 - NOT done: the second "distant opaque leaves with interior faces culled" list is collected (`_ol*` arrays) but not yet drawn, so distant leaves still draw every face (just opaque). Cut-out quads are not greedy-merged. Water/oil are still the old per-section meshes (their move to the new pass is deferred to the later liquid step).
+
+### Step 24: Block texture array (DONE)
+- Replaced the 2D atlas sampling in `makePackedSolidMaterial()` (used by `MAT.solid`, `MAT.solidSlab`, and `MAT.solidShared`) with a WebGL2 `TEXTURE_2D_ARRAY` (`THREE.DataTexture2DArray` with `precision highp sampler2DArray`).
+- Added `buildTileArrayMips()` and `createBlockTextureArray()` with immutable `gl.texStorage3D` / `gl.texSubImage3D` upload across 20 tile layers and 6 custom mip levels (`32x32` down to `1x1`, `109,200 B` total), `NEAREST` magnification, `LINEAR_MIPMAP_LINEAR` trilinear minification, `REPEAT` wrapping (eliminating `fract()` derivative spikes and tile-border bleed/shimmer), and `EXT_texture_filter_anisotropic` up to 4x (Trick 44).
+- Added coverage-preserving alpha-weighted mip generation for cut-out leaf tile 7 (Trick 43) so leaves do not thin out or vanish at distance, and exported `TILE_AVG_COLOR` (matching mip 5 / opaque leaf tile 19) for Step 72 (h).
+- Legacy `MAT.water` and `MAT.oil` meshes continue using the 2D `CanvasTexture` until the liquid pass step.
+- **Verification Results (Node)**:
+  - Inline script syntax check: passed (`161,640 chars`).
+  - `Layers: 20`, `Mip count: 6` (`32x32` `81,920 B`, `16x16` `20,480 B`, `8x8` `5,120 B`, `4x4` `1,280 B`, `2x2` `320 B`, `1x1` `80 B`).
+  - Leaf (tile 7) alpha coverage per mip: `0.848, 0.848, 0.969, 1, 1, 1`.
+  - `TILE_AVG_COLOR[7]` = `[33, 108, 29]` matches opaque `TILE_AVG_COLOR[19]` = `[33, 108, 29]` (max RGB diff: `0`).

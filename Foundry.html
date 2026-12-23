@@ -747,6 +747,122 @@ for(let t=0;t<AT*AT;t++){const tx=t%AT,ty=(t/AT)|0,N=TS*AT,
   u0=(tx*TS+.5)/N,u1=((tx+1)*TS-.5)/N,v1=1-(ty*TS+.5)/N,v0=1-((ty+1)*TS-.5)/N;
   UV.push([u0,v0,u1,v0,u1,v1,u0,v1]);}
 
+// ---------- block texture array with padded/coverage-preserving mips (step 24) ----------
+const TILE_COUNT=20;
+const CUTOUT_TILES=new Set([7]);
+let TILE_AVG_COLOR=[];
+function buildTileArrayMips(atlasData){
+  const N=TS*AT,levels=[];
+  // Mip 0: extract each tile into a contiguous layer slice [layer * TS * TS * 4]
+  const m0=new Uint8Array(TILE_COUNT*TS*TS*4);
+  for(let t=0;t<TILE_COUNT;t++){
+    const ox=(t%AT)*TS,oy=((t/AT)|0)*TS,lo=t*TS*TS*4;
+    for(let y=0;y<TS;y++){
+      const src=((oy+y)*N+ox)*4,dst=lo+y*TS*4;
+      m0.set(atlasData.subarray(src,src+TS*4),dst);
+    }
+  }
+  levels.push({size:TS,data:m0});
+  // Compute target alpha coverage for cut-out tiles (trick 43)
+  const targetCov=new Float32Array(TILE_COUNT);
+  for(const t of CUTOUT_TILES){
+    let opq=0;const lo=t*TS*TS*4;
+    for(let i=0;i<TS*TS;i++)if(m0[lo+i*4+3]>=128)opq++;
+    targetCov[t]=opq/(TS*TS);
+  }
+  // Build mip chain down to 1x1
+  let prev=m0,ps=TS;
+  while(ps>1){
+    const cs=ps>>1,cur=new Uint8Array(TILE_COUNT*cs*cs*4);
+    for(let t=0;t<TILE_COUNT;t++){
+      const plo=t*ps*ps*4,clo=t*cs*cs*4,isCut=CUTOUT_TILES.has(t);
+      for(let y=0;y<cs;y++){
+        for(let x=0;x<cs;x++){
+          let sr=0,sg=0,sb=0,sa=0,sw=0;
+          for(let dy=0;dy<2;dy++)for(let dx=0;dx<2;dx++){
+            const po=plo+((y*2+dy)*ps+(x*2+dx))*4;
+            const a=prev[po+3];
+            sa+=a;
+            if(isCut){const w=a>0?a:0;sr+=prev[po]*w;sg+=prev[po+1]*w;sb+=prev[po+2]*w;sw+=w;}
+            else{sr+=prev[po];sg+=prev[po+1];sb+=prev[po+2];sw+=1;}
+          }
+          const co=clo+(y*cs+x)*4;
+          if(sw>0){cur[co]=(sr/sw+0.5)|0;cur[co+1]=(sg/sw+0.5)|0;cur[co+2]=(sb/sw+0.5)|0;}
+          else{cur[co]=0;cur[co+1]=0;cur[co+2]=0;}
+          cur[co+3]=(sa/4+0.5)|0;
+        }
+      }
+      // Coverage-preserving alpha rescale for cut-out tiles (trick 43) so leaves don't thin/vanish at distance
+      if(isCut&&targetCov[t]>0){
+        const nPix=cs*cs,want=targetCov[t];
+        const covAt=sc=>{let opq=0;for(let i=0;i<nPix;i++)if(Math.min(255,cur[clo+i*4+3]*sc)>=128)opq++;return opq/nPix;};
+        if(covAt(1)<want){
+          let loS=1,hiS=4;
+          while(hiS<16&&covAt(hiS)<want)hiS*=2;
+          for(let it=0;it<8;it++){const mid=(loS+hiS)*0.5;if(covAt(mid)<want)loS=mid;else hiS=mid;}
+          const sc=hiS;
+          for(let i=0;i<nPix;i++)cur[clo+i*4+3]=Math.min(255,(cur[clo+i*4+3]*sc+0.5)|0);
+        }
+      }
+    }
+    levels.push({size:cs,data:cur});
+    prev=cur;ps=cs;
+  }
+  // Export average block colors (1x1 mip) for step 72 (h)
+  const last=levels[levels.length-1].data;
+  TILE_AVG_COLOR=new Array(TILE_COUNT);
+  for(let t=0;t<TILE_COUNT;t++){const o=t*4;TILE_AVG_COLOR[t]=[last[o],last[o+1],last[o+2]];}
+  // Measure leaf alpha coverage per mip level for verification
+  const leafCov=levels.map(lv=>{
+    const lo=7*lv.size*lv.size*4,n=lv.size*lv.size;let opq=0;
+    for(let i=0;i<n;i++)if(lv.data[lo+i*4+3]>=128)opq++;
+    return +(opq/n).toFixed(3);
+  });
+  return{levels,layers:TILE_COUNT,leafCov,avgColors:TILE_AVG_COLOR};
+}
+function createBlockTextureArray(renderer,atlasData){
+  const built=buildTileArrayMips(atlasData);
+  const texArr=new THREE.DataTexture2DArray(built.levels[0].data,TS,TS,TILE_COUNT);
+  texArr.magFilter=THREE.NearestFilter;
+  texArr.minFilter=THREE.LinearMipmapLinearFilter;
+  texArr.wrapS=THREE.RepeatWrapping;
+  texArr.wrapT=THREE.RepeatWrapping;
+  texArr.generateMipmaps=false;
+  let aniso=1;
+  if(renderer){
+    const gl=renderer.getContext();
+    if(gl&&gl.texStorage3D&&gl.texSubImage3D){
+      const extAniso=gl.getExtension('EXT_texture_filter_anisotropic')||gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic')||gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
+      if(extAniso)aniso=Math.min(4,gl.getParameter(extAniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)||1);
+      const glTex=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY,glTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY,built.levels.length,gl.RGBA8,TS,TS,TILE_COUNT);
+      for(let lv=0;lv<built.levels.length;lv++){
+        const m=built.levels[lv];
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,lv,0,0,0,m.size,m.size,TILE_COUNT,gl.RGBA,gl.UNSIGNED_BYTE,m.data);
+      }
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_S,gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_T,gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_BASE_LEVEL,0);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAX_LEVEL,built.levels.length-1);
+      if(extAniso&&aniso>1)gl.texParameterf(gl.TEXTURE_2D_ARRAY,extAniso.TEXTURE_MAX_ANISOTROPY_EXT,aniso);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
+      const props=renderer.properties.get(texArr);
+      props.__webglTexture=glTex;
+      props.__webglInit=true;
+      props.__version=texArr.version;
+    }
+  }
+  const info={layers:TILE_COUNT,mips:built.levels.length,aniso,leafCov:built.leafCov,avgColors:built.avgColors};
+  if(typeof DBG!=='undefined')DBG.texArray=info;
+  if(typeof window!=='undefined')window._texArrayInfo=info;
+  return texArr;
+}
+
 // ==SIM==
 // ---------- chunked block storage & access layer (steps 11-12) ----------
 // The only way the simulation, raycast, collision, meshing, player and save code read or write blocks, liquid levels and height map.
@@ -1881,7 +1997,8 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
       }
     `,
     fragmentShader:`
-      uniform sampler2D uTex;
+      precision highp sampler2DArray;
+      uniform sampler2DArray uTex;
       uniform vec3 uFogColor;
       in vec2 vLocalUV;
       in float vTile;
@@ -1898,12 +2015,8 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
         }
         float tl=vTile;
         if(tl==7.0&&vDist>48.0)tl=19.0;   // distant leaves turn opaque (average colour tile) so far trees need no alpha test
-        float tx=mod(tl,8.0);
-        float ty=floor(tl/8.0);
-        vec2 fuv=fract(vLocalUV);
-        // Flip V to match CanvasTexture flipY=true layout
-        vec2 uv=vec2((tx*32.0+0.5+fuv.x*31.0)/256.0,1.0-(ty*32.0+0.5+(1.0-fuv.y)*31.0)/256.0);
-        vec4 c=texture(uTex,uv);
+        // Hardware REPEAT wrapping on TEXTURE_2D_ARRAY keeps derivatives continuous and prevents tile-border bleeding or shimmer (step 24)
+        vec4 c=texture(uTex,vec3(vLocalUV.x,1.0-vLocalUV.y,tl));
         if(c.a<0.5)discard;
         vec3 col=mix(c.rgb*vShade,uFogColor,vFog);
         fragColor=vec4(col,c.a);
@@ -2204,12 +2317,14 @@ function setCave(on){
 function buildWorld(){
   caveMode=false;
   worldGroup=new THREE.Group();
+  const apx=atlasPixels();
   const cvs=document.createElement('canvas');cvs.width=cvs.height=TS*AT;
-  const cx2=cvs.getContext('2d'),im=cx2.createImageData(TS*AT,TS*AT);im.data.set(atlasPixels());cx2.putImageData(im,0,0);
+  const cx2=cvs.getContext('2d'),im=cx2.createImageData(TS*AT,TS*AT);im.data.set(apx);cx2.putImageData(im,0,0);
   const tex=new THREE.CanvasTexture(cvs);tex.magFilter=THREE.NearestFilter;tex.minFilter=THREE.NearestFilter;tex.generateMipmaps=false;
-  MAT={solid:makePackedSolidMaterial(tex,true,false),
-    solidSlab:makePackedSolidMaterial(tex,true,true),
-    solidShared:makePackedSolidMaterial(tex,false,false),
+  const texArr=createBlockTextureArray(renderer,apx);
+  MAT={solid:makePackedSolidMaterial(texArr,true,false),
+    solidSlab:makePackedSolidMaterial(texArr,true,true),
+    solidShared:makePackedSolidMaterial(texArr,false,false),
     water:new THREE.MeshBasicMaterial({vertexColors:true,map:tex,transparent:true,opacity:.62,side:THREE.DoubleSide,depthWrite:false}),
     oil:new THREE.MeshBasicMaterial({vertexColors:true,map:tex,transparent:true,opacity:.94,side:THREE.DoubleSide,depthWrite:false})};
   _hasMultiDraw=!!(renderer&&renderer.getContext().getExtension('WEBGL_multi_draw'));
