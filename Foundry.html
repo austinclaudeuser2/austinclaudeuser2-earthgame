@@ -1141,6 +1141,80 @@ function v2GetRiverWaterLevel(x,z,seed,worldW,stepSize){
 // and wakes only when a neighbouring block is edited (matches Step 59 stable spawn).
 // Quantised pool-by-pool levels are avoided so riverbanks never flood or drain across slopes.
 const V2_RIVER_STILL_MODE='static_until_edit';
+// ---------- surface materials and colour (step 38, pure deterministic) ----------
+// Uses existing BLOCK_DEFS ids (no renumbering): GRASS=1, DIRT=2, STONE=3, MOSS=12, GRAVEL=13
+// (Dedicated sand/snow block ids can be added in step 102; colours already distinguish rock, snow, sand, biome.)
+const V2_BLK_AIR=0,V2_BLK_GRASS=1,V2_BLK_DIRT=2,V2_BLK_STONE=3,V2_BLK_BEDROCK=4,V2_BLK_LOG=5;
+const V2_BLK_COAL=6,V2_BLK_IRON=7,V2_BLK_COPPER=8,V2_BLK_GOLD=9,V2_BLK_DIAMOND=10;
+const V2_BLK_DRIPSTONE=11,V2_BLK_MOSS=12,V2_BLK_GRAVEL=13,V2_BLK_CRACKED=14,V2_BLK_LEAVES=15,V2_BLK_OIL=16,V2_BLK_WATER=17;
+function v2ClampByte(v){return v<0?0:v>255?255:v|0;}
+function v2GetSurfaceMaterial(x,z,seed,worldW,stepSize){
+  const sd=seed===undefined?42:seed|0,ww=worldW||640,st=stepSize|0||1;
+  const h=getTerrainHeight(x,z,sd,ww,st);
+  const hx0=getTerrainHeight(x-st,z,sd,ww,st),hx1=getTerrainHeight(x+st,z,sd,ww,st);
+  const hz0=getTerrainHeight(x,z-st,sd,ww,st),hz1=getTerrainHeight(x,z+st,sd,ww,st);
+  const slope=Math.max(Math.abs(hx1-h),Math.abs(hx0-h),Math.abs(hz1-h),Math.abs(hz0-h));
+  const inRiver=v2RiverDepth(sd,x,z,ww,st)>0;
+  const nearWater=h<=131||inRiver||hx0<=128||hx1<=128||hz0<=128||hz1<=128;
+  // 5-block biome tint blend (center + 4 cardinal offsets at radius 2)
+  const bC=getBiome(x,z,sd,ww,st);
+  const b0=getBiome(x-2,z,sd,ww,st),b1=getBiome(x+2,z,sd,ww,st);
+  const b2=getBiome(x,z-2,sd,ww,st),b3=getBiome(x,z+2,sd,ww,st);
+  let r=Math.trunc((bC.r*2+b0.r+b1.r+b2.r+b3.r)/6);
+  let g=Math.trunc((bC.g*2+b0.g+b1.g+b2.g+b3.g)/6);
+  let b=Math.trunc((bC.b*2+b0.b+b1.b+b2.b+b3.b)/6);
+  let block=V2_BLK_GRASS,mat='grass';
+  if(inRiver){
+    block=V2_BLK_GRAVEL;mat='riverbed';
+    r=136;g=132;b=118;
+  }else if(slope>=3){
+    block=V2_BLK_STONE;mat='rock';
+    r=126;g=128;b=132;
+  }else if(h>=196){
+    block=V2_BLK_STONE;mat='snow';
+    r=232;g=238;b=244;
+  }else if(h<=126||nearWater){
+    block=V2_BLK_GRAVEL;mat='sand';
+    r=206;g=194;b=148;
+  }else if(bC.id===6){
+    block=V2_BLK_GRAVEL;mat='sand';
+  }else if(bC.id===9){
+    block=V2_BLK_STONE;mat='rock';
+  }else if(bC.id===5||bC.id===8){
+    block=V2_BLK_MOSS;mat='moss';
+  }
+  // Small per-block hash brightness jitter (+/- 4%) + low-frequency macro colour noise (+/- 6%)
+  const wx=v2Mod(Math.floor(x),ww),wz=v2Mod(Math.floor(z),ww);
+  const jitQ=v2Hash2(sd,wx,wz,701); // 0..65535
+  const jit=Math.trunc(((jitQ-32768)*8)/65536); // -4..+3%
+  const macroQ=v2Fbm2(sd,wx,wz,ww,Math.max(2,v2ShapeBasePeriod(ww)*2),2,709); // -65536..65536
+  const macro=Math.trunc((macroQ*6)/FP_ONE); // -6..+6%
+  const scale=100+jit+macro;
+  r=v2ClampByte(Math.trunc((r*scale)/100));
+  g=v2ClampByte(Math.trunc((g*scale)/100));
+  b=v2ClampByte(Math.trunc((b*scale)/100));
+  return{block,mat,r,g,b,h,slope,biomeId:bC.id};
+}
+function v2FillTileSurface(tile,seed){
+  const sd=seed===undefined?42:seed|0,ww=tile.worldW,st=tile.step;
+  const ox=tile.tx*V2_TILE_SZ*st,oz=tile.tz*V2_TILE_SZ*st;
+  const topBlock=new Uint8Array(V2_TILE_AREA);
+  const surfH=new Int16Array(V2_TILE_AREA);
+  const colR=new Uint8Array(V2_TILE_AREA);
+  const colG=new Uint8Array(V2_TILE_AREA);
+  const colB=new Uint8Array(V2_TILE_AREA);
+  for(let lz=0;lz<V2_TILE_SZ;lz++){
+    const wz=oz+lz*st,row=lz*V2_TILE_SZ;
+    for(let lx=0;lx<V2_TILE_SZ;lx++){
+      const wx=ox+lx*st,idx=row+lx;
+      const m=v2GetSurfaceMaterial(wx,wz,sd,ww,st);
+      topBlock[idx]=m.block;surfH[idx]=m.h;
+      colR[idx]=m.r;colG[idx]=m.g;colB[idx]=m.b;
+    }
+  }
+  tile.topBlock=topBlock;tile.surfH=surfH;tile.colR=colR;tile.colG=colG;tile.colB=colB;
+  return tile;
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

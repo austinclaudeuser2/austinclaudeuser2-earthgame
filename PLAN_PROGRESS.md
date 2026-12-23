@@ -205,6 +205,15 @@ Last updated: 2026-12-23
 - Recorded `V2_RIVER_STILL_MODE = 'static_until_edit'` inside `// ==V2GEN==`: generated river water starts settled/static and wakes only when a neighbouring block is edited (aligning with Step 59 stable spawn).
 - Note: the multi-hundred-tick awake river simulation test requires river blocks and is scheduled for Step 49.
 
+### Step 38: Surface materials and colour (DONE)
+- Added standalone deterministic `v2GetSurfaceMaterial(x, z, seed, worldW, stepSize)` and `v2FillTileSurface(tile, seed)` inside `// ==V2GEN==` using existing `BLOCK_DEFS` ids (no renumbering; dedicated sand/snow ids deferred to Step 102).
+- Computes slope from wrapped neighbours, distance to water / riverbeds, 5-block biome tint blend, per-block hash brightness jitter (`+/-4%`), and low-frequency macro colour noise (`+/-6%`).
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`90` allowed `Math.*`, `0` banned, `0` `**`).
+  - `seamDiffs=0`, `tileDiffs=0`, `mats={"moss":1283,"riverbed":445,"grass":2518,"sand":1590,"rock":335,"snow":229}`, `fp640=5ad5690c`.
+  - Note: Safari iPhone parity & visual screenshot check deferred to next iPhone run.
+
+
 
 
 

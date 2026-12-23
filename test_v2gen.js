@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook, v2GetRiverWaterLevel };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook, v2GetRiverWaterLevel, V2_RIVER_STILL_MODE, v2GetSurfaceMaterial, v2FillTileSurface };');
 const D = fn();
 
 // Step 28 checks
@@ -269,5 +269,31 @@ if (process.argv.includes('--fp')) {
   }
   if (aboveBank !== 0 || s36Seam !== 0) throw new Error('Step 36 failed: aboveBank=' + aboveBank + ' seam=' + s36Seam);
   console.log('Step 36 PASSED (wetCells=' + wetCells + ', aboveBank=0, seamDiffs=0)');
+}
+
+// Step 38: Surface materials & colour (tile vs direct agreement, seam parity, material variety)
+{
+  let s38Seam = 0, tileDiffs = 0, fpSurf = fnvInit();
+  const mats = {};
+  for (let i = -16; i <= 16; i++) {
+    const z = i * 13;
+    const a = D.v2GetSurfaceMaterial(i, z, 42, 640, 1);
+    const b = D.v2GetSurfaceMaterial(i + 640, z, 42, 640, 1);
+    if (a.block !== b.block || a.r !== b.r || a.g !== b.g || a.b !== b.b) s38Seam++;
+  }
+  const tile0 = D.v2FillTileSurface(D.v2GetRawTile(42, 0, 0, 640, 1), 42);
+  for (let lz = 0; lz < 32; lz++) for (let lx = 0; lx < 32; lx++) {
+    const idx = lz * 32 + lx;
+    const m = D.v2GetSurfaceMaterial(lx, lz, 42, 640, 1);
+    if (tile0.topBlock[idx] !== m.block || tile0.colR[idx] !== m.r || tile0.colG[idx] !== m.g || tile0.colB[idx] !== m.b) tileDiffs++;
+  }
+  for (let z = 0; z < 640; z += 8) for (let x = 0; x < 640; x += 8) {
+    const m = D.v2GetSurfaceMaterial(x, z, 42, 640, 1);
+    mats[m.mat] = (mats[m.mat] || 0) + 1;
+    fpSurf = fnvStep(fpSurf, m.block);
+    fpSurf = fnvStep(fpSurf, (m.r << 16) | (m.g << 8) | m.b);
+  }
+  if (s38Seam !== 0 || tileDiffs !== 0) throw new Error('Step 38 diffs: seam=' + s38Seam + ' tile=' + tileDiffs);
+  console.log('Step 38 PASSED (seamDiffs=0, tileDiffs=0, mats=' + JSON.stringify(mats) + ', fp640=' + fpSurf.toString(16).padStart(8, '0') + ')');
 }
 
