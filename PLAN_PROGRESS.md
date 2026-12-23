@@ -1,0 +1,91 @@
+# Foundry Open World Plan — Progress Log
+
+Last updated: 2026-12-17
+
+## Completed Steps (Verified in Headless Edge)
+
+### Step 12: Chunk storage (DONE)
+- Raised `CHK` to `32` in `WORLD_PRESETS` (`full` 288x80x288 -> 9x3x9 sections; `tiny` 96x80x96 -> 3x3x3 sections).
+- Replaced flat `B`/`LV`/`HM`/`BASE`/`BASEL` live storage with column/section storage (`COLS`/`SECS`, `BASE_COLS`/`BASE_SECS`) behind the block access layer (`getBlock`, `setBlock`, `getBlockK`, `setBlockK`, `getLevel`, `setLevel`, `getLevelK`, `setLevelK`, `getHM`, `setHM`, `storageStats`).
+- Uniform collapse (`kind 0` air, `kind 1` single block), 1/2/4-bit palette packing (`kind 2`, promoted on demand), and 8-bit direct (`kind 3`), with `getBlockK` fast paths for uniform and 8-bit sections.
+- Per-section `Uint32Array(1024)` solid-block bitmask (shared `ZERO_MASK`/`FULL_MASK` for uniform sections) updated on every write.
+- Compact liquid levels (`lvKind 0/1` uniform collapse, `lvKind 2` nibble-packed `Uint8Array(16384)` allocated only when non-zero levels exist).
+- Reserved per-section light slots (`skyKind`, `skyUni`, `sky`, `blkKind`, `blkUni`, `blk`) for Step 18.
+- Updated save format to v4 (`FN\x04`): diffs keyed by `(sec, loc)` + liquid levels + heightmap diffs, while preserving v3 (`FN\x03`) decoding so old saves still load.
+- Added exact storage breakdown to `DBG` HUD and `dbgReport()`.
+- **Headless Edge Test Results**:
+  - `Foundry Wrap Check.html`: 126/126 passed.
+  - `Foundry Baseline Check.html`: 5/5 seeds match GV 10 (6.0 s), repeat seed 42 identical.
+  - Storage parity: 0 cell, 0 liquid-level, 0 bitmask, 0 heightmap, 0 top-padding mismatches across all 6,635,520 cells.
+  - Palette promotion (1->2->4->8 bit) and v4 save round-trip (blocks, liquid levels, heightmap): passed.
+  - Memory (seed 42, 288x80x288): `57.6 KB/col` (`4.56 MB` total) vs `206.0 KB/col` plain layout (3.57x reduction; `levelsB = 0`).
+  - `getBlockK` speed: `9.11 ns/call`; initial `buildWorld` mesh time: `1120.7 ms`.
+
+### Steps 13–16: World Wrap (DONE)
+- **Step 13 (Wrap in storage)**: `secOf`, `locOf`, `nbSec`, `getBlock`, `setBlock`, `getLevel`, `setLevel`, `getHM`, `setHM` wrap across both X and Z seams; `WRAP_OPEN` debug flag (`?wrapopen`) keeps world-edge walls on by default until Step 17. Verified 6-direction stepping across section edges & seams and seam read/write (`stepErrs: 0`, `rwOk: true`).
+- **Step 14 (Wrap in movement & aiming)**: Wrapped player `pos.x`/`pos.z` in `update()` and `exitFly()`, wrapped `castBlock` hit coordinates, and wrapped collision in `solid`/`hit` across both seams (`colX/Z`, `rayX/Z`, `moveWrapOk: true`).
+- **Step 15 (Wrap in simulation & x-ray)**: Wrapped `markChunks`/`mk`, `newLiquid`, `scanSchedule`, `fallTick`, `shock`, `inZone`, `predictDir`, `showDrop`, and `getWrappedVeins` (`waterAcrossOk: true`, `oilAcrossOk: true`, `crumbleAndGravelOk: true`, `shockAcrossOk: true`, `xrayAcrossOk: true`).
+- **Step 16 (Camera-relative drawing)**: Baked chunk-local `[0..CHK]` vertices in `buildSolid`/`buildLiquid`, kept camera at `(0, pos.y + 1.62, 0)`, and positioned chunk meshes, `hiBox`, and `outGroup` at `wrapDelta(..., pos, W)` (`camLocalOk: true`, `seamContinuityOk: true`, `hiBoxAcrossOk: true`, `pixelDiff: 0` across X seam).
+- **Regression Checks**: `Foundry Wrap Check.html` (126/126) and `Foundry Baseline Check.html` (5/5 GV 10 seeds, 6.2 s) pass.
+
+### Step 17: Section Meshing and Lifecycle (DONE)
+- Switched meshing from per-column (`NC*NC`) to per-section (`NSEC`, 32x32x32) with section-local `[0..32]` vertices and `chunkOffset` / `updateRenderOffsets` positioning by `(sx*32, sy*32, sz*32)` wrapped around the player.
+- Removed world-edge walls by default (`WRAP_OPEN = true`, opt-out via `?nowrap`).
+- Added `secVer` (`Uint32Array(NSEC)`) incremented on every block/liquid write so stale worker results can be dropped later.
+- Implemented `markSec` / `markEdit` (marks own section + shared-face neighbours across section and seam borders) and synchronous main-thread edit priority in `flushInner()` (Speed Trick 35) with edit-to-visible latency tracking in `DBG` (`editLatLast`, `editLatSum`, `editLatMax`).
+- **Headless Edge Test Results**:
+  - `wrapOpenDefault: true`, `secMeshLenOk: true`, `seamFaceCulled: true`, `editPriorityOk: true` (edit latency `1.80 ms`), `waterRanAcross: true`.
+  - `Foundry Baseline Check.html`: 5/5 GV 10 seeds match (6.6 s).
+
+### Step 18: Light Storage and Propagation (DONE)
+- Implemented 4-bit sky light and 4-bit block light per section (`skyKind`/`skyUni`/`sky`, `blkKind`/`blkUni`/`blk`) with uniform collapse (`0` and `15` sections take 0 bytes; columns with no emitters allocate no block-light arrays).
+- Added two-pass sky light initialization (`lightColSkyPass1` straight down using `LIGHT_ATTEN`, followed by bounded BFS `_runSkyAddBFS` across section and seam borders) and block light emitter BFS using preallocated typed-array queues (`_lqS/_lqL`, `_rqS/_rqL/_rqV`).
+- Added `updateLightAt(x, y, z, markSet)` for incremental removal + add BFS on block break/place (`breakAt`, `placeAt`) in the same frame as the Step 17 edit re-mesh.
+- **Headless Edge Test Results**:
+  - `initWorldLight`: `181 ms` for full 288x80x288 map; `34.37 KB/col` (well under Step 4's `92 KB/col` budget); `topSkyCollapsed: true`, `noBlkAlloc: true`.
+  - Seam roof break/place: `darkBefore: true`, `litAfterBreak: true`, `darkAfterPlace: true`.
+  - Column load-order independence: `orderDiffs: 0` across all 6,635,520 cells.
+  - `Foundry Baseline Check.html`: 5/5 GV 10 seeds match (5.2 s).
+
+### Step 19: Bitmask Mesher (DONE)
+- Implemented `bitmaskMeshFaces(sec, cave)` using per-section 32-bit `solid` bitmasks (`m & ~nbM` across all 6 directions, wrapped across section and world seams) and 2D greedy merging with row bitmasks + `Math.clz32` into preallocated scratch arrays (`_qF`, `_qX`, `_qY`, `_qZ`, `_qW`, `_qH`, `_qT`).
+- Routed `buildSolid(sec, cave)` through `bitmaskMeshFaces`.
+- **Headless Edge Test Results**:
+  - `faceMismatches: 0` across sampled sections vs naive per-block mesher.
+  - Greedy merging reduced `844,778` 1x1 faces to `388,462` merged quads (`2.17x` reduction) in `75.4 ms` total across all 243 sections.
+  - Full `buildWorld()` improved from `1120.7 ms` (Step 12) to `283.4 ms` (~4.0x faster).
+  - `Foundry Baseline Check.html`: 5/5 GV 10 seeds match (6.1 s).
+
+### Step 20: Packed Quads (DONE)
+- Packed each merged quad into 8 bytes (`aP0`: `u8x4` for `(qx, qy, qz, f | ((w-1)<<3))`; `aP1`: `u8x4` for `(tile, h-1, (sky<<4)|blk, ao)`), reserving 8 bits in `aP1.z` for Step 25 light.
+- Implemented `makePackedSolidMaterial(tex, instanced)` (GLSL3 `ShaderMaterial` with `gl_VertexID` corner expansion, atlas tiling via `fract(vLocalUV)`, directional shade, and linear fog) and compared Instanced (`InstancedBufferGeometry`, 8 bytes/quad) vs Shared Index Buffer (`buildSolidSharedIdx`, 36 bytes/quad).
+- **Headless Edge Test Results**:
+  - Instanced (`gl_VertexID`): `3,040,080 bytes` (`8 B/quad`, `2.90 MB` total) and `23.3 ms` build time across all 243 sections.
+  - Shared Index Buffer: `13,680,360 bytes` (`36 B/quad`, 4.5x larger) and `33.6 ms` build time.
+  - Render parity: `renderMaxPixelDiff: 0` between instanced and shared-index paths.
+  - `Foundry Baseline Check.html`: 5/5 GV 10 seeds match (5.9 s).
+
+### Step 21: Buffer Slabs (DONE)
+- Implemented `SLAB_CAP = 32768`-quad instanced buffer slabs (`SLABS`, `SEC_SLOT`) with 16-quad-aligned free-list allocation (`_allocSecSlot`, `_freeSecSlot`) sized to real quad counts (no fixed 128 KB per slot), contiguous `bufferSubData` range merging (`flushSlabUploads`), and a `SLAB_UPLOAD_CAP = 16384` quads/frame cap.
+- Added per-section frustum culling via `uSecOff` `RGBA32F` DataTexture (`_secOffData`, `_secOffTex`) so culled sections are skipped in the vertex shader (`sInfo.w < 0.0`).
+- Added 150 ms 4x4 Bayer screen-space dither fade-in for newly built/updated sections (`_secBirth`).
+- Probed `WEBGL_multi_draw` extension (`_hasMultiDraw: true`).
+- **Headless Edge Test Results**:
+  - `slabCount: 12` (solid draw calls stay flat at 12 as you move; total draw calls 28–47 including per-section liquid meshes), `usedSlots: 240`, `avgSlotBytes: 15,504 B` (~15.1 KB/slot vs 128 KB fixed).
+  - Frustum culling: `115` drawn / `125` culled (`frustumOk: true`).
+  - Fade-in: `fadeStart: 0` -> `fadeEnd: 1` after 180 ms (`fadeOk: true`).
+  - `Foundry Baseline Check.html`: 5/5 GV 10 seeds match (6.1 s).
+
+### Step 22: Meshing Extras (DONE)
+- Added empty-layer early skip for `+y`/`-y` (`any2`/`any3`) and per-direction quad offsets `_qDirOff[0..6]` in `bitmaskMeshFaces()`.
+- Added camera-facing direction culling in `solidSlab` vertex shader using `secOff` and `uCamY` so faces pointing away from the camera are skipped before rasterization.
+- **Headless Edge Test Results**:
+  - `dirOffOk: true`, `bmMs: 21.3 ms` across all 243 sections (`~87 µs/section`, down from `75.4 ms` in Step 19).
+  - `Foundry Baseline Check.html`: 5/5 GV 10 seeds match (7.1 s).
+
+### Step 23: See-through blocks and cut-out leaves (DONE, partial scope noted)
+- Leaf tile (7) now has real alpha holes (156 transparent / 868 opaque texels); new tile 19 = the average leaf colour, fully opaque.
+- Mesher splits blocks into opaque (greedy-merged as before) and cut-out (leaves). Cut-out faces are culled only against opaque neighbours, including across section and world seams (`nbOpq`). They go into a separate per-section instanced mesh (`CUT`, via `writeCut`) with `discard` for alpha < 0.5.
+- Shader swaps tile 7 for opaque tile 19 beyond 48 blocks (`vDist`), so distant trees need no alpha test.
+- Headless Edge results: `cutMismatch: 0` across all 243 sections (178 have leaves, 375,349 cut-out quads), `faceMismatches: 0` for the opaque mesher (Step 19 test updated for leaf rules), no console errors, Baseline 5/5 (4.8 s).
+- NOT done: the second "distant opaque leaves with interior faces culled" list is collected (`_ol*` arrays) but not yet drawn, so distant leaves still draw every face (just opaque). Cut-out quads are not greedy-merged. Water/oil are still the old per-section meshes (their move to the new pass is deferred to the later liquid step).

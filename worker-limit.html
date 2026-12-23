@@ -1,0 +1,112 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worker limit test</title>
+<style>
+body{margin:0;background:#000;color:#ddd;font:13px ui-monospace,Menlo,monospace;padding:10px 10px 40px}
+button,select{font:inherit;background:#444;color:#fff;border:0;border-radius:10px;padding:10px 14px;margin:0 6px 6px 0}
+#go{background:#5a8}
+pre{white-space:pre-wrap;word-break:break-word;margin:8px 0}
+#big{font-size:28px;color:#5a8;margin:6px 0}
+</style></head><body>
+<button id="go">Start</button><button id="stop">Stop</button><button id="copy">Copy report</button>
+<select id="cap"><option>64</option><option>128</option><option selected>256</option><option>512</option></select>
+<select id="hold"><option value="0">no extra memory</option><option value="1">each worker holds 8 MB</option><option value="2">each worker holds 32 MB</option></select>
+<div id="big">-</div>
+<pre id="out">Keep this tab in the foreground and the screen on. Press Start.</pre>
+<script>
+const $ = id => document.getElementById(id);
+const WSRC = `
+let held = null;
+onmessage = e => {
+  const m = e.data;
+  if (m.t === 'init') { if (m.mb) { held = new Uint8Array(m.mb * 1048576); for (let i = 0; i < held.length; i += 4096) held[i] = 1; } postMessage({ t: 'ready', hc: self.navigator.hardwareConcurrency }); }
+  else if (m.t === 'ping') postMessage({ t: 'pong', id: m.id });
+  else if (m.t === 'work') {
+    const t0 = performance.now(); let s = 0;
+    for (let i = 0; i < m.n; i++) { let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; s = (s + h) | 0; }
+    postMessage({ t: 'done', ms: performance.now() - t0, s: s });
+  }
+};
+postMessage({ t: 'boot' });`;
+let url = null, ws = [], running = false, stopFlag = false, report = '';
+const log = [];
+function show(extra) { $('out').textContent = report = log.join('\n') + (extra ? '\n' + extra : ''); }
+function waitMsg(w, type, ms) {
+  return new Promise(res => {
+    const to = setTimeout(() => { w.onmessage = null; w.onerror = null; res(null); }, ms);
+    w.onmessage = e => { if (e.data.t === type) { clearTimeout(to); w.onmessage = null; w.onerror = null; res(e.data); } };
+    w.onerror = ev => { clearTimeout(to); w.onmessage = null; w.onerror = null; res({ err: ev.message || 'worker error' }); };
+  });
+}
+function killAll() { ws.forEach(w => { try { w.terminate(); } catch (e) {} }); ws = []; if (url) { URL.revokeObjectURL(url); url = null; } }
+function oneWorkerTime(w, n) { return new Promise(res => { w.onmessage = e => { if (e.data.t === 'done') { w.onmessage = null; res(e.data.ms); } }; w.postMessage({ t: 'work', n: n }); }); }
+function batch(k, n) {
+  return new Promise(res => {
+    let left = k; const t0 = performance.now();
+    for (let i = 0; i < k; i++) { const w = ws[i]; w.onmessage = e => { if (e.data.t === 'done') { w.onmessage = null; if (--left === 0) res(performance.now() - t0); } }; w.postMessage({ t: 'work', n: n }); }
+  });
+}
+
+async function run() {
+  if (running) return; running = true; stopFlag = false; log.length = 0; killAll();
+  const cap = +$('cap').value, mb = [0, 8, 32][+$('hold').value];
+  log.push('Foundry worker limit test', navigator.userAgent, 'hardwareConcurrency: ' + navigator.hardwareConcurrency + (navigator.deviceMemory ? ', deviceMemory ' + navigator.deviceMemory : '') + ', cap ' + cap + ', memory per worker ' + mb + ' MB');
+  // phase 1: start workers one at a time; each must report back or it does not count
+  let reason = 'reached the cap of ' + cap; const spawnMs = [];
+  url = URL.createObjectURL(new Blob([WSRC], { type: 'text/javascript' }));
+  for (let i = 0; i < cap && !stopFlag; i++) {
+    const t0 = performance.now(); let w;
+    try { w = new Worker(url); } catch (e) { reason = 'constructor threw at worker ' + (i + 1) + ': ' + e; break; }
+    const boot = await waitMsg(w, 'boot', 4000);
+    if (!boot) { reason = 'worker ' + (i + 1) + ' never started (no message in 4 s, no error)'; try { w.terminate(); } catch (e) {} break; }
+    if (boot.err) { reason = 'worker ' + (i + 1) + ' error: ' + boot.err; try { w.terminate(); } catch (e) {} break; }
+    w.postMessage({ t: 'init', mb: mb });
+    const rd = await waitMsg(w, 'ready', 6000);
+    if (!rd || rd.err) { reason = 'worker ' + (i + 1) + ' failed to become ready: ' + (rd ? rd.err : 'timeout (possibly out of memory)'); try { w.terminate(); } catch (e) {} break; }
+    ws.push(w); spawnMs.push(performance.now() - t0);
+    $('big').textContent = ws.length + ' workers';
+  }
+  if (stopFlag) reason = 'stopped by you at ' + ws.length;
+  log.push('STARTED: ' + ws.length + ' workers. Stopped because: ' + reason);
+  if (spawnMs.length) log.push('Start time per worker: first ' + spawnMs[0].toFixed(0) + ' ms, median ' + spawnMs.slice().sort((a, b) => a - b)[spawnMs.length >> 1].toFixed(0) + ' ms, last ' + spawnMs[spawnMs.length - 1].toFixed(0) + ' ms');
+  show();
+  // phase 2: are they all really alive? ping every one
+  let alive = 0;
+  await Promise.all(ws.map((w, i) => new Promise(res => {
+    const to = setTimeout(() => { w.onmessage = null; res(); }, 4000);
+    w.onmessage = e => { if (e.data.t === 'pong') { alive++; clearTimeout(to); w.onmessage = null; res(); } };
+    w.postMessage({ t: 'ping', id: i });
+  })));
+  log.push('ALIVE after ping: ' + alive + ' of ' + ws.length);
+  $('big').textContent = alive + ' alive'; show();
+  // phase 3: throughput against worker count
+  if (alive > 0 && !stopFlag) {
+    let n = 2e6;
+    for (let k = 0; k < 12; k++) { const r = await oneWorkerTime(ws[0], n); if (r >= 120) break; n *= 2; }
+    const steps = []; for (let k = 1; k <= ws.length; k = k < 8 ? k + 1 : k < 16 ? k + 2 : k < 64 ? k + 8 : k + 32) steps.push(k);
+    if (steps[steps.length - 1] !== ws.length) steps.push(ws.length);
+    log.push('', 'Throughput (same fixed integer-hash loop on k workers at once, million iterations per second):');
+    let best = 0, bestK = 0, plateau = 0;
+    for (const k of steps) {
+      if (stopFlag) break;
+      let bestT = Infinity;
+      for (let rep = 0; rep < 2; rep++) bestT = Math.min(bestT, await batch(k, n));
+      const tp = k * n / bestT / 1000;
+      if (tp > best * 1.08) { best = tp; bestK = k; }
+      log.push('  ' + String(k).padStart(3) + ' workers: ' + tp.toFixed(0).padStart(6) + ' M/s   wall ' + bestT.toFixed(0) + ' ms');
+      $('big').textContent = 'testing ' + k; show();
+      if (k > bestK + 4 && k > 8) plateau++;
+      if (plateau >= 2) { log.push('  (stopped early, throughput stopped rising)'); break; }
+    }
+    log.push('Useful count (last point where throughput rose by more than 8%): ' + bestK + ', peak ' + best.toFixed(0) + ' M/s');
+  }
+  log.push('', 'Run again after backgrounding the app and with Low Power Mode on. For memory per worker, pick a "holds MB" option and compare the started counts.');
+  $('big').textContent = ws.length + ' started, ' + alive + ' alive'; show();
+  try { localStorage.setItem('fnd_wl', report); } catch (e) {}
+  killAll(); running = false;
+}
+$('go').onclick = run;
+$('stop').onclick = () => { stopFlag = true; };
+$('copy').onclick = () => { try { navigator.clipboard.writeText(report); } catch (e) {} };
+try { const p = localStorage.getItem('fnd_wl'); if (p) $('out').textContent = 'Last saved report:\n' + p; } catch (e) {}
+</script></body></html>

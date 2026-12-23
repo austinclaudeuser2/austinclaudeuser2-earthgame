@@ -1,0 +1,300 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Foundry Baseline Check</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one narrow column, a file picker on top, a summary banner, then one row per seed. Utilitarian, tuned for a phone. */
+:root{
+  --bg:#f6f4f1; --surface:#ffffff; --fg:#231f1b; --muted:#6d655d; --line:#ddd7cf;
+  --accent:#b85a14; --accent-fg:#ffffff;
+  --pass:#1f7a3d; --pass-bg:#e3f3e8; --fail:#b3261e; --fail-bg:#fbe7e5; --run:#8a5a00; --run-bg:#fbf0d6;
+  --f-display:"Space Grotesk",system-ui,sans-serif; --f-body:"Inter",system-ui,-apple-system,sans-serif; --f-mono:ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#17140f; --surface:#221e18; --fg:#f0ebe4; --muted:#a49b90; --line:#3a342b;
+  --accent:#f0a03c; --accent-fg:#1c1409;
+  --pass:#6fd08c; --pass-bg:#1c3324; --fail:#ff8a80; --fail-bg:#3d1f1c; --run:#f0c36a; --run-bg:#3a2e12; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#17140f; --surface:#221e18; --fg:#f0ebe4; --muted:#a49b90; --line:#3a342b;
+  --accent:#f0a03c; --accent-fg:#1c1409;
+  --pass:#6fd08c; --pass-bg:#1c3324; --fail:#ff8a80; --fail-bg:#3d1f1c; --run:#f0c36a; --run-bg:#3a2e12; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.5;
+  padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:18px;min-width:0}
+h1{font-family:var(--f-display);font-weight:700;font-size:28px;line-height:1.15;margin:0;text-wrap:balance}
+p{margin:0}
+.lede{color:var(--muted)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.label{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button,.pick{font:inherit;font-weight:600;border-radius:8px;padding:11px 16px;border:1px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer;min-height:44px}
+button.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,.pick:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.pick input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.pick{position:relative;display:inline-flex;align-items:center}
+#fname{font-family:var(--f-mono);font-size:13px;color:var(--muted);overflow-wrap:anywhere;min-width:0}
+#banner{border-radius:10px;padding:14px 16px;font-family:var(--f-display);font-weight:700;font-size:20px;display:flex;flex-direction:column;gap:2px}
+#banner small{font-family:var(--f-body);font-weight:400;font-size:14px}
+#banner.pass{background:var(--pass-bg);color:var(--pass)}
+#banner.fail{background:var(--fail-bg);color:var(--fail)}
+#banner.run{background:var(--run-bg);color:var(--run)}
+ul.seeds{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+ul.seeds li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+ul.seeds li:first-child{border-top:0}
+.seed{font-family:var(--f-mono);font-size:14px}
+.chip{font-size:12px;font-weight:600;border-radius:999px;padding:3px 10px;letter-spacing:.03em}
+.chip.wait{background:var(--line);color:var(--muted)}
+.chip.run{background:var(--run-bg);color:var(--run)}
+.chip.pass{background:var(--pass-bg);color:var(--pass)}
+.chip.fail{background:var(--fail-bg);color:var(--fail)}
+pre{margin:0;font-family:var(--f-mono);font-size:12px;line-height:1.5;overflow-x:auto;white-space:pre;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px}
+.note{font-size:13px;color:var(--muted)}
+</style>
+
+<main>
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <h1>Foundry Baseline Check</h1>
+    <p class="lede">Builds five fixed worlds from the generator inside your Foundry.html and compares them with the recorded baseline (generator version 10). It runs on this phone, so it also shows whether Safari builds the same worlds as the recording.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="l1">
+    <div class="label" id="l1">Game file</div>
+    <div class="row">
+      <label class="pick"><input type="file" id="file" accept=".html,text/html">Choose Foundry.html</label>
+      <span id="fname">No file chosen</span>
+    </div>
+    <div class="row">
+      <button class="primary" id="run" disabled>Run check</button>
+      <button id="copy" disabled>Copy report</button>
+    </div>
+    <p class="note">Takes about 10 to 30 seconds. Keep this page open while it runs.</p>
+  </section>
+
+  <div id="banner" class="run" hidden></div>
+
+  <section class="panel" id="seedsPanel" hidden aria-labelledby="l2">
+    <div class="label" id="l2">Seeds</div>
+    <ul class="seeds" id="seeds"></ul>
+    <p class="note" id="repeatNote"></p>
+  </section>
+
+  <section class="panel" id="detailPanel" hidden aria-labelledby="l3">
+    <div class="label" id="l3">What differs</div>
+    <pre id="detail"></pre>
+    <p class="note">Each line shows the baseline value and the value this run produced.</p>
+  </section>
+</main>
+
+<script>
+const BASELINE = {"note":"Fingerprints and counts of the old generator. Recorded by foundry-baseline-test.js --record. Do not edit by hand.","generatorVersion":10,"world":[288,80,288],"node":"v22.23.4","seeds":{"1":{"spawn":[144,66,144],"counts":{"blocks":{"0":2235559,"1":73743,"2":252842,"3":3718369,"4":124389,"5":5924,"6":26664,"7":14391,"8":7378,"9":1950,"10":343,"11":5946,"12":14666,"13":38037,"14":25329,"15":66416,"16":614,"17":22960},"veins":{"6":1802,"7":2173,"8":873,"9":301,"10":88,"16":6},"oilCells":614,"caveAir":726328,"caveWater":6602,"cavePockets":386,"largestPocket":703555,"caveMouths":1668,"zoneSpheres":4518,"unstableSets":8,"unstableCells":91333,"rareCaverns":33},"fingerprints":{"blocks":"6f382da078bf324f20254c9c","levels":"221dac1318bbf1f02ca0621b","heights":"c2fc7ae35192e04c8b022992","veins":"f058e86644c7f654e6b50127","oil":"dd9d4c3853d9cb961249f5d8","zones":"a863647a4867162f610eec1f","unstable":"c594687685f7be9d02f4b662","rare":"4e29e1a1c8955683f6874a96"}},"42":{"spawn":[144,67,144],"counts":{"blocks":{"0":2307206,"1":72847,"2":252567,"3":3637693,"4":124213,"5":5943,"6":29191,"7":15877,"8":8110,"9":2131,"10":479,"11":3856,"12":7785,"13":48413,"14":30162,"15":65077,"16":735,"17":23235},"veins":{"6":1985,"7":2414,"8":969,"9":362,"10":117,"16":6},"oilCells":735,"caveAir":775662,"caveWater":2839,"cavePockets":432,"largestPocket":701540,"caveMouths":1896,"zoneSpheres":4065,"unstableSets":8,"unstableCells":87534,"rareCaverns":33},"fingerprints":{"blocks":"7da36afb32779186dcc2076c","levels":"221dac1318bbf1f02ca0621b","heights":"bdbbd22138782d3bc2ea122e","veins":"26190153d6691d8af730b6da","oil":"60e795245ef3fd810b89eb20","zones":"654880c9fa043f8ea4e98fa6","unstable":"13b2f827496ea57b0ad48451","rare":"e7a10de7d63711bc3757e76b"}},"12345":{"spawn":[144,58,144],"counts":{"blocks":{"0":2472776,"1":69988,"2":253479,"3":3470173,"4":124744,"5":5922,"6":28922,"7":15633,"8":7489,"9":1956,"10":481,"11":5701,"12":9161,"13":47579,"14":29929,"15":65339,"16":654,"17":25594},"veins":{"6":1980,"7":2401,"8":902,"9":322,"10":129,"16":6},"oilCells":654,"caveAir":873291,"caveWater":3021,"cavePockets":429,"largestPocket":834391,"caveMouths":2206,"zoneSpheres":4698,"unstableSets":8,"unstableCells":91634,"rareCaverns":33},"fingerprints":{"blocks":"4b08f1a06a8eea9e886ffe0b","levels":"221dac1318bbf1f02ca0621b","heights":"723ec2f3d310350c9c5bf828","veins":"0712a068a47a7fb36119bd8a","oil":"0e4139bedad89a815a2f34ee","zones":"295809879ee176b510d19520","unstable":"8c08f2052c71a957988131a3","rare":"ed58e969a38fb6e614092b1b"}},"987654321":{"spawn":[143,63,143],"counts":{"blocks":{"0":2364885,"1":72661,"2":252405,"3":3586601,"4":124430,"5":5915,"6":28012,"7":14778,"8":7790,"9":2000,"10":427,"11":4125,"12":9753,"13":43779,"14":27370,"15":65533,"16":673,"17":24383},"veins":{"6":1914,"7":2251,"8":927,"9":308,"10":110,"16":6},"oilCells":673,"caveAir":813387,"caveWater":3510,"cavePockets":380,"largestPocket":783390,"caveMouths":1963,"zoneSpheres":3849,"unstableSets":8,"unstableCells":84038,"rareCaverns":33},"fingerprints":{"blocks":"f44340b1c70b9e2749b1a475","levels":"221dac1318bbf1f02ca0621b","heights":"1f0be86c22fcce8316d4aaa0","veins":"51863aeea88ae81e1f9198b5","oil":"54e6ea5015a2935e124832fa","zones":"528afe33ccd64a7c0b7def3c","unstable":"eebde51a323ea1ad4ffa83ef","rare":"89781c5898964821d0d61239"}},"2147483646":{"spawn":[143,56,144],"counts":{"blocks":{"0":2301659,"1":73037,"2":251881,"3":3660610,"4":124341,"5":5890,"6":29065,"7":15448,"8":7798,"9":1911,"10":398,"11":2616,"12":10217,"13":39737,"14":25516,"15":65097,"16":663,"17":19636},"veins":{"6":1985,"7":2350,"8":921,"9":306,"10":100,"16":6},"oilCells":663,"caveAir":780917,"caveWater":3420,"cavePockets":385,"largestPocket":748984,"caveMouths":2056,"zoneSpheres":3980,"unstableSets":8,"unstableCells":77759,"rareCaverns":33},"fingerprints":{"blocks":"f7288c9e64fae34bfe8430eb","levels":"221dac1318bbf1f02ca0621b","heights":"3a404028340eb6a0a4d19f52","veins":"29321e7f6add65d233a2e067","oil":"ffe377d5257fe77ee6a42016","zones":"92a1b4abb9ccb7358bc828b7","unstable":"29234e5624e495348734191d","rare":"2b52aa292612cbcf9565638c"}}}};
+const SEEDS = Object.keys(BASELINE.seeds).map(Number);
+const REPEAT_SEED = 42;
+const $ = id => document.getElementById(id);
+let gameText = '', gameName = '', lastReport = '';
+
+// ---- everything below runs inside a Web Worker, after the generator text from the game file ----
+function workerBody() {
+  function sha256hex(u8) {
+    const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]), w = new Uint32Array(64);
+    function block(buf, off) {
+      for (let i = 0; i < 16; i++) { const j = off + i * 4; w[i] = (buf[j] << 24) | (buf[j + 1] << 16) | (buf[j + 2] << 8) | buf[j + 3]; }
+      for (let i = 16; i < 64; i++) {
+        const a = w[i - 15], b = w[i - 2];
+        const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+        const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const t1 = (hh + S1 + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+    }
+    const n = u8.length, full = (n >> 6) << 6;
+    for (let o = 0; o < full; o += 64) block(u8, o);
+    const r = n - full, tail = new Uint8Array(((r + 9 + 63) >> 6) << 6);
+    tail.set(u8.subarray(full)); tail[r] = 0x80;
+    const dv = new DataView(tail.buffer), bits = n * 8;
+    dv.setUint32(tail.length - 4, bits >>> 0); dv.setUint32(tail.length - 8, Math.floor(bits / 4294967296));
+    for (let o = 0; o < tail.length; o += 64) block(tail, o);
+    let s = ''; for (let i = 0; i < 8; i++) s += ('00000000' + h[i].toString(16)).slice(-8);
+    return s;
+  }
+  const sha = u8 => sha256hex(u8).slice(0, 24);
+  const r4 = (k, x) => (typeof x === 'number' && !Number.isInteger(x) ? Math.round(x * 1e4) / 1e4 : x);
+  const shaJson = v => sha(new TextEncoder().encode(JSON.stringify(v, r4)));
+  const bytes = a => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+
+  function measure(seed) {
+    const sp = generate(seed), rare = sp[3];
+    const blocks = {}, c = new Array(32).fill(0);
+    for (let i = 0; i < B.length; i++) c[B[i]]++;
+    c.forEach((n, id) => { if (n) blocks[id] = n; });
+    const veins = {};
+    for (const v of VEINS) veins[v.id] = (veins[v.id] || 0) + 1;
+    const SL = W * W, N = B.length, seen = new Uint8Array(N), q = new Int32Array(N);
+    let caveAir = 0, caveWater = 0, pockets = 0, largest = 0, mouths = 0;
+    for (let y = 1; y < H; y++) for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) {
+      const i = (y * W + z) * W + x, hy = HM[z * W + x];
+      if (y > hy) continue;
+      if (B[i] === 17) caveWater++;
+      if (B[i] === 0 && y === hy) mouths++;
+      if (B[i] !== 0 || seen[i]) continue;
+      let h = 0, t = 0, size = 0; seen[i] = 1; q[t++] = i;
+      while (h < t) {
+        const k = q[h++], kx = k % W, kz = ((k / W) | 0) % W, ky = (k / SL) | 0; size++;
+        let j;
+        if (kx > 0 && !seen[j = k - 1] && B[j] === 0 && ky <= HM[kz * W + kx - 1]) { seen[j] = 1; q[t++] = j; }
+        if (kx < W - 1 && !seen[j = k + 1] && B[j] === 0 && ky <= HM[kz * W + kx + 1]) { seen[j] = 1; q[t++] = j; }
+        if (kz > 0 && !seen[j = k - W] && B[j] === 0 && ky <= HM[(kz - 1) * W + kx]) { seen[j] = 1; q[t++] = j; }
+        if (kz < W - 1 && !seen[j = k + W] && B[j] === 0 && ky <= HM[(kz + 1) * W + kx]) { seen[j] = 1; q[t++] = j; }
+        if (ky > 1 && !seen[j = k - SL] && B[j] === 0) { seen[j] = 1; q[t++] = j; }
+        if (ky < H - 1 && !seen[j = k + SL] && B[j] === 0 && ky + 1 <= HM[kz * W + kx]) { seen[j] = 1; q[t++] = j; }
+      }
+      pockets++; caveAir += size; if (size > largest) largest = size;
+    }
+    return {
+      spawn: [sp[0], sp[1], sp[2]],
+      counts: { blocks, veins, oilCells: OIL.length, caveAir, caveWater, cavePockets: pockets, largestPocket: largest, caveMouths: mouths,
+        zoneSpheres: ZON.length, unstableSets: UNS.length, unstableCells: UNS.reduce((s, u) => s + u.length, 0), rareCaverns: rare.length },
+      fingerprints: { blocks: sha(bytes(B)), levels: sha(bytes(LV)), heights: sha(bytes(HM)),
+        veins: shaJson(VEINS), oil: shaJson(OIL), zones: shaJson(ZON), unstable: shaJson(UNS), rare: shaJson(rare) },
+    };
+  }
+  self.onmessage = e => {
+    const m = e.data, out = { first: {} };
+    try {
+      self.postMessage({ type: 'info', GV: GV, W: W, H: H });
+      for (const s of m.seeds) {
+        const t0 = Date.now(), r = measure(s);
+        self.postMessage({ type: 'seed', seed: s, result: r, ms: Date.now() - t0 });
+        out.first[s] = JSON.stringify(r);
+      }
+      const t0 = Date.now(), again = measure(m.repeat);
+      self.postMessage({ type: 'repeat', seed: m.repeat, same: JSON.stringify(again) === out.first[m.repeat], ms: Date.now() - t0 });
+      self.postMessage({ type: 'done' });
+    } catch (err) { self.postMessage({ type: 'error', message: String(err && err.stack || err) }); }
+  };
+}
+
+function workerSource(text) {
+  function between(a, b) {
+    const i = text.indexOf(a), j = text.indexOf(b);
+    if (i < 0 || j < 0 || j < i) throw new Error('This file has no ' + a + ' section. Choose the Foundry.html game file.');
+    return text.slice(i, j);
+  }
+  let configText;
+  if (text.includes('// ==CONFIG==')) configText = between('// ==CONFIG==', '// ==ENDCONFIG==');
+  else { const m = text.match(/^const W=.*$/m); if (!m) throw new Error('Could not find the world size in this file. Choose the Foundry.html game file.'); configText = m[0]; }
+  return configText + '\n' + between('// ==GEN==', '// ==ENDGEN==') + '\n' + between('// ==SIM==', '// ==ENDSIM==') +
+    '\n;(' + workerBody.toString() + ')();';
+}
+
+function flat(o, p, out) {
+  p = p || ''; out = out || {};
+  for (const k of Object.keys(o)) { const v = o[k], key = p ? p + '.' + k : k; if (v && typeof v === 'object') flat(v, key, out); else out[key] = v; }
+  return out;
+}
+function diff(want, got) {
+  const a = flat(want), b = flat(got), out = [];
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push(k + ': baseline ' + a[k] + ', now ' + b[k]);
+  return out;
+}
+
+const ui = {
+  banner(cls, title, sub) { const b = $('banner'); b.hidden = false; b.className = cls; b.innerHTML = ''; const t = document.createElement('span'); t.textContent = title; b.appendChild(t); if (sub) { const s = document.createElement('small'); s.textContent = sub; b.appendChild(s); } },
+  chip(seed, cls, text) { const c = document.querySelector('[data-seed="' + seed + '"] .chip'); c.className = 'chip ' + cls; c.textContent = text; },
+};
+
+function start() {
+  $('run').disabled = true; $('copy').disabled = true; lastReport = '';
+  $('detailPanel').hidden = true; $('detail').textContent = ''; $('repeatNote').textContent = '';
+  $('seedsPanel').hidden = false;
+  const ul = $('seeds'); ul.innerHTML = '';
+  for (const s of SEEDS) { const li = document.createElement('li'); li.dataset.seed = s; li.innerHTML = '<span class="seed">seed ' + s + '</span><span class="chip wait">waiting</span>'; ul.appendChild(li); }
+  let src;
+  try { src = workerSource(gameText); } catch (e) { ui.banner('fail', 'Wrong file', e.message); $('run').disabled = false; return; }
+  let worker = null, gotInfo = false, usedFallback = false;
+  const t0 = Date.now(), results = {}, fails = {}, lines = [];
+  let gv = null, repeatSame = null, nextIdx = 0;
+  // Fallback: if the background worker cannot start (some in-app viewers block it), run the same code on this page. The screen may freeze for a while.
+  const fallback = why => {
+    if (usedFallback) return; usedFallback = true;
+    ui.banner('run', 'Running without a worker', 'Background worker unavailable (' + why + '). Running on the page itself; the screen may freeze for up to a minute.');
+    setTimeout(() => {
+      try {
+        const fakeSelf = { postMessage: m => onMsg(m) };
+        new Function('self', src)(fakeSelf);
+        worker = { terminate() {} };
+        fakeSelf.onmessage({ data: { seeds: SEEDS, repeat: REPEAT_SEED } });
+      } catch (e) { ui.banner('fail', 'The check crashed', String(e && e.stack || e).split('\n')[0]); $('run').disabled = false; }
+    }, 150);
+  };
+  try { worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); }
+  catch (e) { worker = null; }
+  const mark = () => { if (nextIdx < SEEDS.length) ui.chip(SEEDS[nextIdx], 'run', 'running'); };
+  ui.banner('run', 'Running', 'Generating world 1 of ' + (SEEDS.length + 1));
+  mark();
+  const onMsg = m => {
+    if (m.type === 'info') { gv = m.GV; gotInfo = true; }
+    else if (m.type === 'seed') {
+      results[m.seed] = m.result;
+      const d = BASELINE.seeds[m.seed] ? diff(BASELINE.seeds[m.seed], m.result) : ['seed missing from baseline'];
+      if (d.length) { fails[m.seed] = d; ui.chip(m.seed, 'fail', 'differs (' + d.length + ')'); } else ui.chip(m.seed, 'pass', 'matches');
+      nextIdx++; mark();
+      ui.banner('run', 'Running', 'Generating world ' + Math.min(nextIdx + 1, SEEDS.length + 1) + ' of ' + (SEEDS.length + 1));
+    }
+    else if (m.type === 'repeat') { repeatSame = m.same; $('repeatNote').textContent = 'Seed ' + m.seed + ' generated again after the others: ' + (m.same ? 'identical.' : 'DIFFERENT. The generator is not repeatable.'); }
+    else if (m.type === 'error') { ui.banner('fail', 'The check crashed', m.message.split('\n')[0]); $('detailPanel').hidden = false; $('detail').textContent = m.message; $('run').disabled = false; worker.terminate(); }
+    else if (m.type === 'done') {
+      worker.terminate();
+      const failed = Object.keys(fails), secs = ((Date.now() - t0) / 1000).toFixed(1);
+      const ok = !failed.length && repeatSame && gv === BASELINE.generatorVersion;
+      let sub = secs + ' s on this device.';
+      if (gv !== BASELINE.generatorVersion) sub = 'This file is generator version ' + gv + ' but the baseline is version ' + BASELINE.generatorVersion + '. ' + sub;
+      ui.banner(ok ? 'pass' : 'fail', ok ? 'All ' + SEEDS.length + ' seeds match' : (failed.length ? failed.length + ' of ' + SEEDS.length + ' seeds differ' : 'Check did not pass'), sub);
+      lines.push('Foundry baseline check on-device', navigator.userAgent, 'File: ' + gameName, 'Generator version in file: ' + gv + ', baseline: ' + BASELINE.generatorVersion, 'Result: ' + (ok ? 'PASS' : 'FAIL') + ' in ' + secs + ' s', 'Repeat of seed ' + REPEAT_SEED + ': ' + (repeatSame ? 'identical' : 'DIFFERENT'));
+      for (const s of SEEDS) lines.push('seed ' + s + ': ' + (fails[s] ? 'differs (' + fails[s].length + ')' : 'matches'));
+      if (failed.length) {
+        const parts = [];
+        for (const s of failed) { parts.push('seed ' + s); fails[s].slice(0, 14).forEach(x => parts.push('  ' + x)); if (fails[s].length > 14) parts.push('  ... ' + (fails[s].length - 14) + ' more'); }
+        $('detailPanel').hidden = false; $('detail').textContent = parts.join('\n'); lines.push('', ...parts);
+      }
+      lastReport = lines.join('\n'); $('copy').disabled = false; $('run').disabled = false;
+    }
+  };
+  if (worker) {
+    worker.onerror = ev => {
+      if (!gotInfo) { try { worker.terminate(); } catch (e) {} fallback(ev.message || 'worker error'); return; }
+      ui.banner('fail', 'The check crashed', (ev.message || 'Worker error') + '. The game file may not match the one the baseline was recorded from.'); $('run').disabled = false; };
+    worker.onmessage = ev => onMsg(ev.data);
+    worker.postMessage({ seeds: SEEDS, repeat: REPEAT_SEED });
+  } else fallback('could not create worker');
+}
+
+$('file').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  gameName = f.name; $('fname').textContent = f.name + ' (' + Math.round(f.size / 1024) + ' KB)';
+  const r = new FileReader();
+  r.onload = () => { gameText = String(r.result); $('run').disabled = false; };
+  r.onerror = () => { $('fname').textContent = 'Could not read that file'; };
+  r.readAsText(f);
+});
+$('run').addEventListener('click', start);
+$('copy').addEventListener('click', async () => {
+  const btn = $('copy');
+  try { await navigator.clipboard.writeText(lastReport); btn.textContent = 'Copied'; }
+  catch (e) { const pre = $('detail'); $('detailPanel').hidden = false; pre.textContent = lastReport; const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = 'Select and copy below'; }
+  setTimeout(() => { btn.textContent = 'Copy report'; }, 2000);
+});
+</script>
+
+</body></html>

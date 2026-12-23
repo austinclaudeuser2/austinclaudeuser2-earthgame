@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Foundry Worker Benchmark</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#eee;font:12px ui-monospace,Menlo,monospace;overflow:hidden;touch-action:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{position:fixed;left:6px;top:calc(6px + env(safe-area-inset-top));right:6px;white-space:pre;background:rgba(0,0,0,.55);padding:6px;border-radius:6px;pointer-events:none;font-size:11px;line-height:1.35}
+#panel{position:fixed;left:0;right:0;bottom:0;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:rgba(0,0,0,.7);max-height:40vh;overflow:auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,select{font:inherit;font-size:13px;padding:7px 9px;border-radius:8px;border:0;background:#3a7;color:#fff}
+select{background:#444}
+button.stop{background:#c44}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud">Foundry worker + memory benchmark (height + optimized generator test). Pick settings, tap Start.</div>
+<div id="panel">
+<button id="go">Start</button>
+<select id="speed"><option value="4.3">Walk 4.3</option><option value="65" selected>Car 65 (15x)</option><option value="150">Plane 150</option><option value="400">Stress 400</option></select>
+<select id="ring"><option>10</option><option selected>12</option><option>20</option><option>30</option><option>40</option><option>50</option></select>
+<select id="work"><option>1</option><option>2</option><option selected>3</option></select>
+<select id="pipe"><option value="2" selected>2 in flight/worker</option><option value="4">4 in flight</option><option value="8">8 in flight</option><option value="12">12 in flight</option><option value="64">unlimited</option></select>
+<select id="mode"><option value="0" selected>Over surface</option><option value="1">Through caves</option></select>
+<select id="hgt"><option value="7">Height 224 (7 sections)</option><option value="12" selected>Height 384 (12 sections)</option></select>
+<select id="gen"><option value="0">Old generator</option><option value="1" selected>Optimized</option></select>
+<select id="strat"><option value="B" selected>Nbr B: 34x34 border</option><option value="A">Nbr A: mesh after 8 nbrs</option></select>
+<select id="coll"><option value="1" selected>Collapse on</option><option value="0">Collapse off</option></select>
+<select id="buf"><option value="1" selected>Buffers sized</option><option value="0">Buffers fixed 128K</option></select>
+<select id="light"><option value="0" selected>Light off</option><option value="1">Light on</option></select>
+<select id="pal"><option value="0" selected>Storage plain</option><option value="1">Storage palette</option></select>
+<select id="caves"><option value="0.62" selected>Caves normal</option><option value="0.54">Caves heavy</option></select>
+<button id="edit">Edit test</button><button id="turn">Turn 90</button><button id="noise">Noise test</button><button id="stor">Storage test</button>
+<button id="copy">Copy report</button>
+</div>
+<script>
+"use strict";
+const S = 32, CAP = 16384; // chunk width, max quads kept per chunk column
+
+// ---------- shared pure functions (also copied into the worker) ----------
+function h3(x, y, z) {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 1103515245) + Math.imul(z, 668265263) + 7919) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function noise2(x, z) {
+  const xi = Math.floor(x), zi = Math.floor(z);
+  let fx = x - xi, fz = z - zi; fx = fx * fx * (3 - 2 * fx); fz = fz * fz * (3 - 2 * fz);
+  const a = h3(xi, 0, zi), b = h3(xi + 1, 0, zi), c = h3(xi, 0, zi + 1), d = h3(xi + 1, 0, zi + 1);
+  const t = a + (b - a) * fx, u = c + (d - c) * fx; return t + (u - t) * fz;
+}
+function noise3(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  let fx = x - xi, fy = y - yi, fz = z - zi;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+  const a = h3(xi, yi, zi), b = h3(xi + 1, yi, zi), c = h3(xi, yi, zi + 1), d = h3(xi + 1, yi, zi + 1);
+  const e = h3(xi, yi + 1, zi), f = h3(xi + 1, yi + 1, zi), g = h3(xi, yi + 1, zi + 1), k = h3(xi + 1, yi + 1, zi + 1);
+  const l0 = a + (b - a) * fx, l1 = c + (d - c) * fx, l2 = e + (f - e) * fx, l3 = g + (k - g) * fx;
+  const m0 = l0 + (l1 - l0) * fz, m1 = l2 + (l3 - l2) * fz; return m0 + (m1 - m0) * fy;
+}
+function heightAt(x, z) {
+  let amp = 1, f = 1 / 256, sum = 0, tot = 0;
+  for (let o = 0; o < 5; o++) { sum += noise2(x * f, z * f) * amp; tot += amp; amp *= 0.5; f *= 2; }
+  return (70 + (sum / tot) * 60) | 0;
+}
+
+const SEA = 84;
+// palette-packed block storage: 1/2/4/8/16 bits per cell by distinct value count (cell = block id | liquid level << 12)
+function packCells(u) {
+  if (!packCells.k) packCells.k = new Int32Array(65536).fill(-1);
+  const K = packCells.k, pal = [];
+  for (let i = 0; i < 32768; i++) { const v = u[i]; if (K[v] < 0) { K[v] = pal.length; pal.push(v); } }
+  const n = pal.length, bits = n <= 2 ? 1 : n <= 4 ? 2 : n <= 16 ? 4 : n <= 256 ? 8 : 16, w = new Uint32Array(32768 * bits >>> 5);
+  for (let i = 0; i < 32768; i++) { const p = i * bits; w[p >>> 5] |= K[u[i]] << (p & 31); }
+  for (let j = 0; j < n; j++) K[pal[j]] = -1;
+  return { bits: bits, w: w, pal: Uint16Array.from(pal) };
+}
+function getCell(p, i) { const q = i * p.bits; return p.pal[(p.w[q >>> 5] >>> (q & 31)) & ((1 << p.bits) - 1)]; }
+function unpackCells(p, out) { const b = p.bits, m = (1 << b) - 1; for (let i = 0; i < 32768; i++) { const q = i * b; out[i] = p.pal[(p.w[q >>> 5] >>> (q & 31)) & m]; } }
+
+// ---------- worker: generates a chunk column, keeps its storage, meshes its sections ----------
+function workerMain(NSEC, OPT, CFG) {
+  const S = 32, P1 = S + 2, P2 = P1 * P1, SS = S * S, HL = NSEC * S + 2;
+  const CAVE_LO = 15, GY = 26, GW = 10, THR = CFG.thr;
+  const B = new Uint8Array(P2 * HL);            // padded blocks, layer = y+1, index = layer*P2 + z*P1 + x
+  const hts = new Int16Array(P2), grid = new Float32Array(GW * GW * GY), c8 = new Float32Array(8);
+  const cols = new Uint32Array(3 * SS), lo = new Uint8Array(3 * SS), hi = new Uint8Array(3 * SS), plane = new Uint32Array(SS);
+  const W = new Float32Array(64 * 8);
+  for (let ly = 0; ly < 4; ly++) for (let lz = 0; lz < 4; lz++) for (let lx = 0; lx < 4; lx++) {
+    const i = ((ly * 4 + lz) * 4 + lx) * 8, tx = lx / 4, ty = ly / 4, tz = lz / 4;
+    W[i] = (1 - tx) * (1 - ty) * (1 - tz); W[i + 1] = tx * (1 - ty) * (1 - tz);
+    W[i + 2] = (1 - tx) * (1 - ty) * tz; W[i + 3] = tx * (1 - ty) * tz;
+    W[i + 4] = (1 - tx) * ty * (1 - tz); W[i + 5] = tx * ty * (1 - tz);
+    W[i + 6] = (1 - tx) * ty * tz; W[i + 7] = tx * ty * tz;
+  }
+  let over = 0, prevTop = 0, minH = 0, maxH = 0;
+  const carved = new Uint8Array(32);
+
+  function gen(cx, cz) {
+    const ox = cx * S - 1, oz = cz * S - 1;
+    let mn = 1e9, mx = 0;
+    const lo = CFG.strat === 'B' ? 0 : 1, hi = CFG.strat === 'B' ? S + 1 : S;
+    for (let j = lo; j <= hi; j++) for (let i = lo; i <= hi; i++) {
+      const h = heightAt(ox + i, oz + j); hts[j * P1 + i] = h; if (h < mn) mn = h; if (h > mx) mx = h;
+    }
+    minH = mn; maxH = mx;
+    if (OPT) {
+      // clear only what the last chunk wrote (plan step 11: untouched air costs nothing)
+      B.fill(0, 0, Math.min(B.length, (prevTop + 1) * P2)); prevTop = mx; carved.fill(0);
+      // stone in whole-layer runs (plan step 24): layers 0..minH-4 are bedrock + stone in every column
+      const run = Math.max(mn - 3, 1); B.fill(1, 0, run * P2);
+      for (let j = lo; j <= hi; j++) for (let ii = lo; ii <= hi; ii++) {
+        const col = j * P1 + ii, h = hts[col];
+        for (let y = run - 1; y < h; y++) B[(y + 1) * P2 + col] = y === h - 1 ? 3 : (y >= h - 4 ? 2 : 1);
+      }
+      // ores from 4x4x4 cells (plan step 29): one hash per cell instead of one per block
+      for (let czl = oz >> 2; czl <= (oz + P1 - 1) >> 2; czl++) for (let cxl = ox >> 2; cxl <= (ox + P1 - 1) >> 2; cxl++) for (let cyl = 2; cyl <= 21; cyl++) {
+        if (h3(cxl, cyl + 1000, czl) >= 0.512) continue;
+        const v = (h3(cxl, cyl + 2000, czl) * 64) | 0;
+        const x = cxl * 4 + (v & 3), y = cyl * 4 + ((v >> 2) & 3), z = czl * 4 + (v >> 4);
+        if (y < 9 || y > 84) continue;
+        const i = x - ox, j = z - oz; if (i < lo || i > hi || j < lo || j > hi) continue;
+        const bi = (y + 1) * P2 + j * P1 + i; if (B[bi] === 1) B[bi] = 5;
+      }
+    } else {
+      B.fill(0);
+      for (let j = lo; j <= hi; j++) for (let i = lo; i <= hi; i++) {
+        const col = j * P1 + i, h = hts[col];
+        B[col] = 1; // y = -1 is solid bedrock
+        for (let y = 0; y < h; y++) {
+          let t = y === h - 1 ? 3 : (y >= h - 4 ? 2 : 1);
+          if (t === 1 && y > 8 && y < 85 && h3(ox + i, y, oz + j) < 0.008) t = 5;
+          B[(y + 1) * P2 + col] = t;
+        }
+      }
+    }
+    // caves: coarse density grid; optimized skips grid rows above the terrain (plan step 28)
+    const cyMax = OPT ? Math.min(GY - 1, Math.max(0, Math.ceil((mx - CAVE_LO) / 4))) : GY - 1;
+    const gx0 = cx * S - 4, gz0 = cz * S - 4;
+    for (let gy = 0; gy <= cyMax; gy++) for (let gz = 0; gz < GW; gz++) for (let gx = 0; gx < GW; gx++) {
+      const px = gx0 + gx * 4, pz = gz0 + gz * 4, py = CAVE_LO + gy * 4;
+      grid[(gy * GW + gz) * GW + gx] = noise3(px / 24, py / 16, pz / 24) * 0.6 + noise3(px / 12, py / 8, pz / 12) * 0.3 + noise3(px / 6, py / 4, pz / 6) * 0.1;
+    }
+    const up = GW * GW;
+    for (let cy = 0; cy < cyMax; cy++) for (let cz = 0; cz < 9; cz++) for (let cxx = 0; cxx < 9; cxx++) {
+      const b = (cy * GW + cz) * GW + cxx;
+      c8[0] = grid[b]; c8[1] = grid[b + 1]; c8[2] = grid[b + GW]; c8[3] = grid[b + GW + 1];
+      c8[4] = grid[b + up]; c8[5] = grid[b + up + 1]; c8[6] = grid[b + up + GW]; c8[7] = grid[b + up + GW + 1];
+      let m8 = c8[0]; for (let k = 1; k < 8; k++) if (c8[k] > m8) m8 = c8[k];
+      if (m8 < THR) continue;
+      if (OPT) { const yb = CAVE_LO + cy * 4; for (let s = Math.max(0, (yb - 1) >> 5); s <= Math.min(NSEC - 1, (yb + 4) >> 5); s++) carved[s] = 1; }
+      for (let ly = 0; ly < 4; ly++) for (let lz = 0; lz < 4; lz++) {
+        const j = cz * 4 + lz - 3; if (j < lo || j > hi) continue;
+        for (let lx = 0; lx < 4; lx++) {
+          const i = cxx * 4 + lx - 3; if (i < lo || i > hi) continue;
+          const wi = ((ly * 4 + lz) * 4 + lx) * 8;
+          const d = W[wi] * c8[0] + W[wi + 1] * c8[1] + W[wi + 2] * c8[2] + W[wi + 3] * c8[3] +
+                    W[wi + 4] * c8[4] + W[wi + 5] * c8[5] + W[wi + 6] * c8[6] + W[wi + 7] * c8[7];
+          if (d > THR) B[(CAVE_LO + cy * 4 + ly + 1) * P2 + j * P1 + i] = 0;
+        }
+      }
+    }
+  }
+
+
+  // ---- step 3: column storage kept in memory. cell = block id | liquid level << 12 (2 bytes), plus a solid bitmask per section ----
+  const SU = new Uint16Array(32768), SUW = new Uint16Array(32768), MK = new Uint32Array(1024), Z0 = new Uint32Array(1024), F1 = new Uint32Array(1024).fill(0xFFFFFFFF);
+  const COLL = CFG.coll, PALM = CFG.pal, LIGHT = CFG.light, SIZED = CFG.sized;
+  const OUTS = new Uint32Array(1 << 19);
+  const LA = new Uint8Array(NSEC * 32768), LS = new Uint8Array(16384), TP = new Int16Array(1024), LQU = new Int32Array(1 << 20);
+  function store() {
+    const secs = new Array(NSEC); let mixed = 0, nUni = 0, pkB = 0;
+    for (let sy = 0; sy < NSEC; sy++) {
+      const y0 = sy * S, sec = { k: 0, v: 0, u: null, m: null, pk: null, l: null, lv: 0, lk: 0 }; secs[sy] = sec;
+      let f = -1, uni = true;
+      MK.fill(0);
+      if (y0 >= maxH && y0 > SEA) { SU.fill(0); f = 0; }
+      else for (let y = 0; y < S; y++) {
+        const Y = y0 + y;
+        for (let z = 0; z < S; z++) {
+          const bi = (Y + 1) * P2 + (z + 1) * P1 + 1, hb = (z + 1) * P1 + 1;
+          for (let x = 0; x < S; x++) {
+            let v = B[bi + x]; if (v === 0 && Y <= SEA && Y >= hts[hb + x]) v = 0x8000;
+            SU[(y << 10) | (z << 5) | x] = v; if (v & 0xFFF) MK[(z << 5) | x] |= 1 << y;
+            if (f < 0) f = v; else if (v !== f) uni = false;
+          }
+        }
+      }
+      const collapsible = uni && f < 0x1000; if (collapsible) nUni++;
+      if (COLL && collapsible) { sec.k = f === 0 ? 0 : 1; sec.v = f; continue; }
+      mixed++;
+      if (PALM) { sec.k = 3; sec.pk = packCells(SU); pkB += sec.pk.w.byteLength + sec.pk.pal.byteLength; } else { sec.k = 2; sec.u = SU.slice(); }
+      sec.m = MK.slice();
+    }
+    return { secs: secs, mixed: mixed, nUni: nUni, pkB: pkB };
+  }
+  // light: exact sky pass straight down from the height map, then a bounded (<=15) sideways flood fill, stored as nibbles
+  function lightCol(secs) {
+    const H = NSEC * 32, M = secs.map(sc => sc.k === 0 ? Z0 : sc.k === 1 ? F1 : sc.m); let t = performance.now(), maxTop = -1;
+    for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+      let top = -1; for (let s = NSEC - 1; s >= 0; s--) { const w = M[s][(z << 5) | x]; if (w !== 0) { top = s * 32 + 31 - Math.clz32(w); break; } }
+      TP[(z << 5) | x] = top; if (top > maxTop) maxTop = top;
+      for (let y = 0; y < H; y++) LA[(y << 10) | (z << 5) | x] = y > top ? 15 : 0;
+    }
+    const p1 = performance.now() - t; t = performance.now();
+    const sol = (x, y, z) => (M[y >> 5][(z << 5) | x] >>> (y & 31)) & 1, MASK = 0xFFFFF; let qh = 0, qt = 0;
+    for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) for (let y = TP[(z << 5) | x] + 1; y <= maxTop; y++) {
+      const i = (y << 10) | (z << 5) | x;
+      if ((x > 0 && LA[i - 1] === 0 && !sol(x - 1, y, z)) || (x < 31 && LA[i + 1] === 0 && !sol(x + 1, y, z)) || (z > 0 && LA[i - 32] === 0 && !sol(x, y, z - 1)) || (z < 31 && LA[i + 32] === 0 && !sol(x, y, z + 1)) || (y > 0 && LA[i - 1024] === 0 && !sol(x, y - 1, z))) LQU[qt++ & MASK] = i;
+    }
+    while (qh < qt && qt - qh < MASK) {
+      const i = LQU[qh++ & MASK], L = LA[i] - 1; if (L <= 0) continue; const x = i & 31, z = (i >> 5) & 31, y = i >> 10;
+      if (x > 0 && LA[i - 1] < L && !sol(x - 1, y, z)) { LA[i - 1] = L; LQU[qt++ & MASK] = i - 1; }
+      if (x < 31 && LA[i + 1] < L && !sol(x + 1, y, z)) { LA[i + 1] = L; LQU[qt++ & MASK] = i + 1; }
+      if (z > 0 && LA[i - 32] < L && !sol(x, y, z - 1)) { LA[i - 32] = L; LQU[qt++ & MASK] = i - 32; }
+      if (z < 31 && LA[i + 32] < L && !sol(x, y, z + 1)) { LA[i + 32] = L; LQU[qt++ & MASK] = i + 32; }
+      if (y > 0 && LA[i - 1024] < L && !sol(x, y - 1, z)) { LA[i - 1024] = L; LQU[qt++ & MASK] = i - 1024; }
+      if (y < H - 1 && LA[i + 1024] < L && !sol(x, y + 1, z)) { LA[i + 1024] = L; LQU[qt++ & MASK] = i + 1024; }
+    }
+    const p2 = performance.now() - t; t = performance.now(); let lcoll = 0;
+    for (let s = 0; s < NSEC; s++) {
+      const b0 = s << 15, v = LA[b0]; let u = true;
+      for (let i = 0; i < 32768; i += 2) { const a = LA[b0 + i], b = LA[b0 + i + 1]; LS[i >> 1] = a | (b << 4); if (a !== v || b !== v) u = false; }
+      if (!u) lcoll += 16384;
+      if (u && COLL) { secs[s].lk = 1; secs[s].lv = v; } else secs[s].l = LS.slice();
+    }
+    return { p1: p1, p2: p2, p3: performance.now() - t, lcoll: lcoll };
+  }
+  // rebuild the padded array from stored sections plus the 4 neighbour edge slices (strategy A, and edit re-meshes)
+  function loadB(secs, edges, only, meta) {
+    B.fill(0); for (let i = 0; i < P2; i++) B[i] = 1;
+    minH = meta.mn; maxH = meta.mx; carved.set(meta.carved); prevTop = NSEC * S;
+    const a = only >= 0 ? Math.max(0, only - 1) : 0, b = only >= 0 ? Math.min(NSEC - 1, only + 1) : NSEC - 1;
+    for (let s = a; s <= b; s++) {
+      const sec = secs[s], y0 = s * S; if (sec.k === 0) continue;
+      if (sec.k === 1) { const id = sec.v & 0xFFF; for (let y = 0; y < S; y++) for (let z = 0; z < S; z++) { const r = (y0 + y + 1) * P2 + (z + 1) * P1 + 1; B.fill(id, r, r + S); } continue; }
+      let u = sec.u; if (sec.k === 3) { u = SUW; unpackCells(sec.pk, u); }
+      for (let y = 0; y < S; y++) for (let z = 0; z < S; z++) { const r = (y0 + y + 1) * P2 + (z + 1) * P1 + 1, q = (y << 10) | (z << 5); for (let x = 0; x < S; x++) B[r + x] = u[q + x] & 0xFFF; }
+    }
+    const H = NSEC * S, y1 = Math.min(H - 1, b * S + S - 1);
+    for (let y = a * S; y <= y1; y++) for (let i = 0; i < S; i++) {
+      const L = (y + 1) * P2;
+      B[L + (i + 1) * P1] = edges[y * 32 + i]; B[L + (i + 1) * P1 + S + 1] = edges[H * 32 + y * 32 + i];
+      B[L + i + 1] = edges[2 * H * 32 + y * 32 + i]; B[L + (S + 1) * P1 + i + 1] = edges[3 * H * 32 + y * 32 + i];
+    }
+  }
+  function secBufs(secs, tl) { for (const c of secs) { if (c.u) tl.push(c.u.buffer); if (c.m) tl.push(c.m.buffer); if (c.pk) { tl.push(c.pk.w.buffer); tl.push(c.pk.pal.buffer); } if (c.l) tl.push(c.l.buffer); } return tl; }
+
+  // bitmask mesher for the section whose padded layer 0 sits at byte offset po
+  function bmBuild(po, sy) {
+    cols.fill(0); lo.fill(0); hi.fill(0); let solid = 0;
+    const yl = OPT ? Math.min(S, maxH - sy * S) : S; // rows above the terrain are air
+    for (let y = 0; y < yl; y++) for (let z = 0; z < S; z++) {
+      const row = po + (y + 1) * P2 + (z + 1) * P1 + 1; let cx = 0;
+      for (let x = 0; x < S; x++) if (B[row + x]) {
+        cx |= 1 << x; cols[SS + z * S + x] |= 1 << y; cols[2 * SS + y * S + x] |= 1 << z; solid++;
+      }
+      cols[y * S + z] = cx; lo[y * S + z] = B[row - 1] ? 1 : 0; hi[y * S + z] = B[row + S] ? 1 : 0;
+    }
+    if (!solid) return 0;
+    for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+      const i = po + (z + 1) * P1 + x + 1;
+      lo[SS + z * S + x] = B[i] ? 1 : 0; hi[SS + z * S + x] = B[i + (S + 1) * P2] ? 1 : 0;
+    }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const i = po + (y + 1) * P2 + x + 1;
+      lo[2 * SS + y * S + x] = B[i] ? 1 : 0; hi[2 * SS + y * S + x] = B[i + (S + 1) * P1] ? 1 : 0;
+    }
+    return solid;
+  }
+  const SA = [P2, P1, P2], SB = [P1, 1, 1], SC = [1, P2, P1];
+  function bmMerge(po, sy, out, n) {
+    const base0 = po + P2 + P1 + 1, sec = sy << 27;
+    for (let axis = 0; axis < 3; axis++) {
+      const sa = SA[axis], sb = SB[axis], sc = SC[axis], o = axis * SS;
+      for (let sign = 0; sign < 2; sign++) {
+        plane.fill(0);
+        for (let idx = 0; idx < SS; idx++) {
+          const c = cols[o + idx];
+          let f = sign === 0 ? c & ~((c >>> 1) | (hi[o + idx] << (S - 1))) : c & ~((c << 1) | lo[o + idx]);
+          if (!f) continue;
+          const a = (idx / S) | 0, bb = 1 << (idx - a * S);
+          while (f) { const t = f & -f; plane[(31 - Math.clz32(t)) * S + a] |= bb; f ^= t; }
+        }
+        for (let cc = 0; cc < S; cc++) {
+          const rb = cc * S;
+          for (let a = 0; a < S; a++) {
+            let bits = plane[rb + a];
+            while (bits) {
+              const b = 31 - Math.clz32(bits & -bits), ti = base0 + a * sa + b * sb + cc * sc, type = B[ti];
+              let w = 1; while (b + w < S && ((bits >>> (b + w)) & 1) && B[ti + w * sb] === type) w++;
+              const mask = (w === 32 ? 0xFFFFFFFF : ((1 << w) - 1)) << b;
+              let h = 1;
+              while (a + h < S && (plane[rb + a + h] & mask) === mask) {
+                const ri = ti + h * sa; let ok = true;
+                for (let j = 0; j < w; j++) if (B[ri + j * sb] !== type) { ok = false; break; }
+                if (!ok) break;
+                plane[rb + a + h] &= ~mask; h++;
+              }
+              bits &= ~mask;
+              if (n + 2 > out.length) over++;
+              else { out[n++] = cc | a << 8 | b << 16 | axis << 24 | sign << 26 | sec; out[n++] = w | h << 8 | type << 16; }
+            }
+          }
+        }
+      }
+    }
+    return n;
+  }
+  function mesh(out, only) {
+    let n = 0;
+    for (let sy = only >= 0 ? only : 0; sy < (only >= 0 ? only + 1 : NSEC); sy++) {
+      if (OPT) {
+        if (sy * S >= maxH) break;                          // all air above the terrain
+        if (!carved[sy] && sy * S + S < minH) continue;     // all solid, no cave touches it: no faces
+      }
+      const po = sy * S * P2; if (!bmBuild(po, sy)) continue; n = bmMerge(po, sy, out, n);
+    }
+    return n >> 1;
+  }
+  if (self.__dbg) self.__dbg({ B, gen, mesh, P1, P2, S, NSEC });
+  self.postMessage({ ready: 1 });
+  self.onmessage = e => {
+    const m = e.data, t0 = performance.now();
+    if (m.t === 'mesh') {
+      loadB(m.secs, m.edges, m.only, m.meta);
+      const t1 = performance.now(), out = SIZED ? OUTS : m.buf, n = mesh(out, m.only), t2 = performance.now(), ov = over; over = 0;
+      const buf = SIZED ? OUTS.slice(0, n * 2) : m.buf, tl = secBufs(m.secs, [buf.buffer]);
+      self.postMessage({ t: 'mesh', id: m.id, jid: m.jid, cx: m.cx, cz: m.cz, buf: buf, n: n, over: ov, tl: t1 - t0, tm: t2 - t1, busy: t2 - t0, secs: m.secs }, tl);
+      return;
+    }
+    gen(m.cx, m.cz);
+    const t1 = performance.now(), R = store(), t2 = performance.now(), secs = R.secs;
+    const st = { coll: 0, full: NSEC * 69632, pal: R.pkB + R.mixed * 4096, ts: t2 - t1, l1: 0, l2: 0, l3: 0 };
+    let lc = 0; if (LIGHT) { const l = lightCol(secs); st.l1 = l.p1; st.l2 = l.p2; st.l3 = l.p3; lc = l.lcoll; st.full += NSEC * 16384; }
+    st.coll = (NSEC - R.nUni) * 69632 + lc;
+    if (!PALM) { for (const sc of secs) if (sc.k === 2) { const p = packCells(sc.u); st.pal += p.w.byteLength + p.pal.byteLength; } }
+    const t3 = performance.now();
+    let n = 0, buf = null, ov = 0;
+    if (CFG.strat === 'B') {
+      const out = SIZED ? OUTS : m.buf; n = mesh(out, -1); ov = over; over = 0; buf = SIZED ? OUTS.slice(0, n * 2) : m.buf;
+    }
+    const t4 = performance.now(), tl = secBufs(secs, buf ? [buf.buffer] : []);
+    self.postMessage({ t: 'gen', id: m.id, cx: m.cx, cz: m.cz, buf: buf, n: n, over: ov, tg: t1 - t0, tm: t4 - t3, busy: t4 - t0, secs: secs, st: st, meta: { mn: minH, mx: maxH, carved: carved.slice() } }, tl);
+  };
+}
+const WORKER_FNS = [h3, noise2, noise3, heightAt, packCells, getCell, unpackCells].map(f => f.toString()).join('\n');
+let NSEC = 12, OPT = 1;
+let CFGO = { strat: 'B', coll: 1, pal: 0, light: 0, sized: 1, thr: 0.62 };
+function workerSrc() { return 'const SEA=' + SEA + ';\n' + WORKER_FNS + '\n(' + workerMain.toString() + ')(' + NSEC + ',' + OPT + ',' + JSON.stringify(CFGO) + ');'; }
+
+// ---------- main thread ----------
+const $ = id => document.getElementById(id);
+const canvas = $('c'), hud = $('hud');
+const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' });
+if (!gl) { hud.textContent = 'WebGL2 is not available on this browser.'; throw new Error('no webgl2'); }
+
+const VS = `#version 300 es
+layout(location=0) in uvec2 q;
+uniform mat4 uVP; uniform vec3 uOff;
+flat out vec3 vCol;
+const vec3 PAL[6] = vec3[6](vec3(0.0), vec3(0.50,0.50,0.53), vec3(0.45,0.30,0.18), vec3(0.30,0.60,0.25), vec3(0.9), vec3(0.95,0.78,0.20));
+void main(){
+  uint w0 = q.x, w1 = q.y;
+  float c = float(w0 & 255u), a = float((w0 >> 8) & 255u), b = float((w0 >> 16) & 255u);
+  uint axis = (w0 >> 24) & 3u, sgn = (w0 >> 26) & 1u, sec = (w0 >> 27) & 31u;
+  float w = float(w1 & 255u), h = float((w1 >> 8) & 255u); uint type = (w1 >> 16) & 255u;
+  float u = float(gl_VertexID & 1), v = float(gl_VertexID >> 1);
+  float cp = c + (sgn == 0u ? 1.0 : 0.0);
+  float pb = b + u * w, pa = a + v * h;
+  vec3 p;
+  if (axis == 0u) p = vec3(cp, pa, pb); else if (axis == 1u) p = vec3(pb, cp, pa); else p = vec3(pb, pa, cp);
+  p.y += float(sec) * 32.0;
+  gl_Position = uVP * vec4(p + uOff, 1.0);
+  float shade = axis == 1u ? (sgn == 0u ? 1.0 : 0.5) : (axis == 0u ? 0.75 : 0.62);
+  vCol = PAL[min(type, 5u)] * shade;
+}`;
+const FS = `#version 300 es
+precision mediump float;
+flat in vec3 vCol; out vec4 o;
+void main(){ o = vec4(vCol, 1.0); }`;
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { hud.textContent = 'Shader error: ' + gl.getShaderInfoLog(s); throw new Error('shader'); }
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { hud.textContent = 'Link error: ' + gl.getProgramInfoLog(prog); throw new Error('link'); }
+gl.useProgram(prog);
+const uVP = gl.getUniformLocation(prog, 'uVP'), uOff = gl.getUniformLocation(prog, 'uOff');
+gl.enable(gl.DEPTH_TEST); gl.clearColor(0.55, 0.75, 0.95, 1);
+
+// settings and state
+let lastEl = 0, PIPE = 0, R = 6, D = 2 * R + 3, NW = 3, speed = 65, mode = 0, running = false, epoch = 1;
+const MAXD = 2 * 50 + 3, MAXSLOTS = MAXD * MAXD;
+const slotBuf = new Array(MAXSLOTS).fill(null), slotVao = new Array(MAXSLOTS).fill(null);
+const slotState = new Uint8Array(MAXSLOTS), slotCx = new Int32Array(MAXSLOTS), slotCz = new Int32Array(MAXSLOTS), slotN = new Int32Array(MAXSLOTS);
+const pendBuf = new Array(MAXSLOTS).fill(null), pendN = new Int32Array(MAXSLOTS);
+const upQ = new Int32Array(16384); let upHead = 0, upTail = 0;
+let glSlots = 0, bufCreated = 0, overflowQuads = 0, glBytes = 0, reallocs = 0;
+const slotCap = new Int32Array(MAXSLOTS);
+const freeBufs = [];
+let workerErr = '';
+let workers = [], inflight = [], offs = new Int8Array(0), offN = 0;
+let STRAT = 'B', COLL = 1, SIZED = 1, LIGHT = 0;
+const slotReq = new Float64Array(MAXSLOTS), slotCols = new Array(MAXSLOTS).fill(null), slotMeta = new Array(MAXSLOTS).fill(null), slotBytes = new Float64Array(MAXSLOTS);
+let storBytes = 0, dropped = 0, never = 0, sumColl = 0, sumFull = 0, sumPal = 0, nStore = 0, emaTs = 0, emaL1 = 0, emaL2 = 0, emaL3 = 0, firstVis = -1, turnLat = [], turnT = 0, turnPend = false, nextTurn = 20, busyMs = 0, jid = 1, nMeshJobs = 0;
+const meshJobs = new Map(), notes = [];
+function freeBuf(b) { if (b && !SIZED) freeBufs.push(b); }
+function getBuf() { let b = freeBufs.pop(); if (!b) { b = new Uint32Array(CAP * 2); bufCreated++; } return b; }
+function secBytes(secs) { let n = 2048; for (const c of secs) { if (c.u) n += c.u.byteLength; if (c.m) n += c.m.byteLength; if (c.pk) n += c.pk.w.byteLength + c.pk.pal.byteLength; if (c.l) n += c.l.byteLength; } return n; }
+function secCell(c, i) { return (c.k === 1 ? c.v : c.k === 2 ? c.u[i] : getCell(c.pk, i)) & 0xFFF; }
+const mod = (a, n) => ((a % n) + n) % n;
+const slotOf = (cx, cz) => mod(cx, D) * D + mod(cz, D);
+
+function buildOffsets() {
+  const list = [];
+  for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) if (dx * dx + dz * dz <= R * R) list.push([dx, dz, dx * dx + dz * dz]);
+  list.sort((a, b) => a[2] - b[2]);
+  offs = new Int8Array(list.length * 2); offN = list.length;
+  list.forEach((e, i) => { offs[2 * i] = e[0]; offs[2 * i + 1] = e[1]; });
+}
+let workerMode = '', workersReady = false, probeId = 0, workerUrl = '';
+function spawn(kind) {
+  workers.forEach(w => w.terminate()); workers = []; inflight = []; workersReady = false; workerErr = ''; workerMode = kind;
+  if (workerUrl) { URL.revokeObjectURL(workerUrl); workerUrl = ''; }
+  if (kind === 'fake') { // last resort: run the worker code on the main thread
+    for (let i = 0; i < NW; i++) {
+      const fw = { terminate() {}, postMessage(m) { setTimeout(() => fs.onmessage({ data: m }), 0); } };
+      const fs = { onmessage: null, postMessage(m) { setTimeout(() => onResult({ data: m, target: fw }), 0); } };
+      new Function('self', workerSrc())(fs);
+      workers.push(fw); inflight.push(0);
+    }
+    return;
+  }
+  let url;
+  if (kind === 'blob') { url = workerUrl = URL.createObjectURL(new Blob([workerSrc()], { type: 'text/javascript' })); }
+  else url = 'data:text/javascript;base64,' + btoa(unescape(encodeURIComponent(workerSrc())));
+  for (let i = 0; i < NW; i++) {
+    let w; try { w = new Worker(url); } catch (err) { workerErr = String(err); break; }
+    w.onmessage = onResult; w.onerror = ev => { workerErr = 'worker error: ' + (ev.message || 'blocked'); };
+    workers.push(w); inflight.push(0);
+  }
+}
+function makeWorkers() {
+  const id = ++probeId; spawn('blob');
+  setTimeout(() => {
+    if (id !== probeId || workersReady) return;
+    spawn('data');
+    setTimeout(() => { if (id === probeId && !workersReady) spawn('fake'); }, 2500);
+  }, 2500);
+}
+function resetChunks() {
+  epoch++; slotState.fill(0); upHead = upTail = 0; slotCols.fill(null); storBytes = 0; dropped = never = sumColl = sumFull = sumPal = nStore = busyMs = 0; firstVis = -1; turnLat = []; turnPend = false; nextTurn = 20; notes.length = 0; meshJobs.clear(); overflowQuads = 0; chunksDone = 0;
+  for (let s = 0; s < MAXSLOTS; s++) if (pendBuf[s]) { freeBuf(pendBuf[s]); pendBuf[s] = null; }
+  buildOffsets(); lastCcx = 1e9;
+}
+let emaTg = 0, emaTm = 0, chunksDone = 0, chunkWin = [];
+function onResult(e) {
+  const m = e.data;
+  if (m.ready) { workersReady = true; return; }
+  const wi = workers.indexOf(e.target);
+  if (wi >= 0 && m.id === epoch) { inflight[wi]--; if (PIPE >= 8 && running) pump(); }
+  busyMs += m.busy || 0;
+  const s = slotOf(m.cx, m.cz), ok = m.id === epoch && slotCx[s] === m.cx && slotCz[s] === m.cz;
+  if (m.t === 'mesh') {
+    const cb = meshJobs.get(m.jid); meshJobs.delete(m.jid);
+    if (!ok || slotState[s] !== 4) { dropped++; freeBuf(m.buf); if (cb) cb(null); return; }
+    slotCols[s] = m.secs; nMeshJobs++;
+    if (cb) { slotState[s] = 2; freeBuf(m.buf); cb(m); return; }
+    emaTm += (m.tm - emaTm) * 0.05; overflowQuads += m.over; pendBuf[s] = m.buf; pendN[s] = m.n;
+    upQ[upTail] = s; upTail = (upTail + 1) & 16383; return;
+  }
+  if (!ok || slotState[s] !== 1) { dropped++; freeBuf(m.buf); return; }
+  slotCols[s] = m.secs; slotMeta[s] = m.meta; const b = secBytes(m.secs); slotBytes[s] = b; storBytes += b;
+  const q = m.st; nStore++; sumColl += q.coll; sumFull += q.full; sumPal += q.pal;
+  emaTg += (m.tg - emaTg) * 0.05; emaTs += (q.ts - emaTs) * 0.05; emaL1 += (q.l1 - emaL1) * 0.05; emaL2 += (q.l2 - emaL2) * 0.05; emaL3 += (q.l3 - emaL3) * 0.05;
+  if (STRAT === 'A') { slotState[s] = 3; return; }
+  emaTm += (m.tm - emaTm) * 0.05; overflowQuads += m.over; pendBuf[s] = m.buf; pendN[s] = m.n;
+  upQ[upTail] = s; upTail = (upTail + 1) & 16383;
+}
+function nbOk(cx, cz) { const s = slotOf(cx, cz); return slotCx[s] === cx && slotCz[s] === cz && (slotState[s] === 2 || slotState[s] === 3) && slotCols[s]; }
+function ready8(cx, cz) { for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if ((dx || dz) && !nbOk(cx + dx, cz + dz)) return false; return true; }
+function edgesFor(cx, cz) {
+  const H = NSEC * 32, e = new Uint8Array(4 * H * 32);
+  for (let k = 0; k < 4; k++) {
+    const secs = slotCols[slotOf(cx + (k === 0 ? -1 : k === 1 ? 1 : 0), cz + (k === 2 ? -1 : k === 3 ? 1 : 0))], base = k * H * 32;
+    for (let y = 0; y < H; y++) {
+      const c = secs[y >> 5]; if (c.k === 0) continue; const yy = (y & 31) << 10;
+      for (let i = 0; i < 32; i++) e[base + y * 32 + i] = secCell(c, k === 0 ? yy | (i << 5) | 31 : k === 1 ? yy | (i << 5) : k === 2 ? yy | (31 << 5) | i : yy | i);
+    }
+  }
+  return e;
+}
+function leastBusy() { let wi = 0; for (let i = 1; i < NW; i++) if (inflight[i] < inflight[wi]) wi = i; return wi; }
+function sendMesh(s, cx, cz, only, cb) {
+  const wi = leastBusy(), secs = slotCols[s], j = jid++, edges = edgesFor(cx, cz), buf = SIZED ? null : getBuf(), tl = [edges.buffer];
+  for (const c of secs) { if (c.u) tl.push(c.u.buffer); if (c.m) tl.push(c.m.buffer); if (c.pk) { tl.push(c.pk.w.buffer); tl.push(c.pk.pal.buffer); } if (c.l) tl.push(c.l.buffer); }
+  if (buf) tl.push(buf.buffer);
+  meshJobs.set(j, cb || null); slotState[s] = 4;
+  workers[wi].postMessage({ t: 'mesh', id: epoch, jid: j, cx: cx, cz: cz, only: only, secs: secs, edges: edges, meta: slotMeta[s], buf: buf }, tl); inflight[wi]++;
+}
+
+// camera
+let camX = 0, camY = 120, camZ = 0, yaw = 0, simT = 0, ccx = 0, ccz = 0, lastCcx = 1e9, lastCcz = 1e9;
+const proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
+function mul(o, a, b) {
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+}
+function resize() { canvas.width = innerWidth; canvas.height = innerHeight; gl.viewport(0, 0, canvas.width, canvas.height); }
+addEventListener('resize', resize); resize();
+
+// stats
+const FT = new Float32Array(600), scratch = new Float32Array(600); let ftN = 0, ftI = 0;
+let stalls = 0, emaJs = 0, emaUp = 0, quadsDrawn = 0, drawCalls = 0, startT = 0, lastTs = 0, lastHud = 0, lastSample = 0, lastBeat = 0;
+const timeline = []; let firstP95 = 0, prevNote = '', frameCount = 0;
+function pct(p) {
+  const n = Math.min(ftN, 600); if (!n) return 0;
+  for (let i = 0; i < n; i++) scratch[i] = FT[i];
+  const sub = scratch.subarray(0, n); sub.sort(); return sub[Math.min(n - 1, Math.floor(n * p))];
+}
+function fmtT(s) { return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); }
+function trackedMB() {
+  return { gl: glBytes / 1048576, cpu: bufCreated * CAP * 8 / 1048576, wk: NW * (34 * 34 * (NSEC * 32 + 2) + 12000 + (LIGHT ? NSEC * 32768 + 4194304 : 0) + (SIZED ? 2097152 : 0)) / 1048576, st: storBytes / 1048576 };
+}
+
+function pump() {
+  if (!workersReady) return;
+  let tot = 0; for (let i = 0; i < NW; i++) tot += inflight[i];
+  const maxIn = NW * PIPE;
+  for (let k = 0; k < offN && tot < maxIn; k++) {
+    const cx = ccx + offs[2 * k], cz = ccz + offs[2 * k + 1], s = slotOf(cx, cz);
+    if (slotState[s] !== 0 && slotCx[s] === cx && slotCz[s] === cz) {
+      if (slotState[s] === 3 && ready8(cx, cz)) { sendMesh(s, cx, cz, -1, null); tot++; }
+      continue;
+    }
+    if (pendBuf[s]) { freeBuf(pendBuf[s]); pendBuf[s] = null; }
+    if (slotCols[s]) { storBytes -= slotBytes[s]; slotCols[s] = null; }
+    const wi = leastBusy(), buf = (STRAT === 'B' && !SIZED) ? getBuf() : null;
+    slotState[s] = 1; slotCx[s] = cx; slotCz[s] = cz; slotReq[s] = performance.now();
+    workers[wi].postMessage({ t: 'gen', id: epoch, cx: cx, cz: cz, buf: buf }, buf ? [buf.buffer] : []);
+    inflight[wi]++; tot++;
+  }
+}
+function upload() {
+  const t0 = performance.now(); let n = 0;
+  const upCap = PIPE >= 64 ? 1e9 : PIPE >= 12 ? 64 : PIPE >= 8 ? 16 : PIPE >= 4 ? 8 : 4;
+  while (upHead !== upTail && n < upCap && performance.now() - t0 < 4) {
+    const s = upQ[upHead]; upHead = (upHead + 1) & 16383;
+    const buf = pendBuf[s]; if (!buf) continue;
+    pendBuf[s] = null;
+    if (slotState[s] !== 1 && slotState[s] !== 4) { freeBuf(buf); continue; }
+    if (!slotBuf[s]) {
+      slotBuf[s] = gl.createBuffer(); slotVao[s] = gl.createVertexArray();
+      gl.bindVertexArray(slotVao[s]); gl.bindBuffer(gl.ARRAY_BUFFER, slotBuf[s]);
+      slotCap[s] = 0;
+      gl.enableVertexAttribArray(0); gl.vertexAttribIPointer(0, 2, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(0, 1);
+      glSlots++;
+    } else gl.bindBuffer(gl.ARRAY_BUFFER, slotBuf[s]);
+    const cnt = pendN[s];
+    // optimized: size the GL buffer to the real quad count (plan step 55); old: fixed CAP per slot
+    const want = SIZED ? ((cnt + (cnt >> 2) + 512) >> 9) << 9 : CAP, cap = slotCap[s];
+    if (cap === 0 || cnt > cap || (SIZED && cap > want * 2)) {
+      gl.bufferData(gl.ARRAY_BUFFER, want * 8, gl.DYNAMIC_DRAW); glBytes += (want - cap) * 8; slotCap[s] = want; if (cap) reallocs++;
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf, 0, cnt * 2);
+    slotN[s] = cnt; slotState[s] = 2; freeBuf(buf); chunksDone++; const nw = performance.now(); chunkWin.push(nw); n++;
+    if (firstVis < 0) firstVis = (nw - startT) / 1000;
+    if (turnPend && slotReq[s] > turnT && (slotCx[s] * S + 16 - camX) * Math.sin(yaw) + (slotCz[s] * S + 16 - camZ) * Math.cos(yaw) > 0) { turnLat.push((nw - turnT) / 1000); turnPend = false; }
+  }
+  emaUp += ((performance.now() - t0) - emaUp) * 0.05;
+}
+
+function frame(ts) {
+  requestAnimationFrame(frame);
+  if (!running) { lastTs = ts; return; }
+  const t0 = performance.now();
+  let dt = (ts - lastTs) / 1000; lastTs = ts; if (dt > 0.25) dt = 0.25;
+  if (dt > 0) { FT[ftI] = dt * 1000; ftI = (ftI + 1) % 600; ftN++; if (dt > 0.05) stalls++; }
+  frameCount++; simT += dt;
+  // fly
+  if ((performance.now() - startT) / 1000 >= nextTurn) { nextTurn += 45; yaw += Math.PI / 2; turnT = performance.now(); turnPend = true; }
+  yaw += Math.sin(simT * 0.2) * 0.25 * dt;
+  camX += Math.sin(yaw) * speed * dt; camZ += Math.cos(yaw) * speed * dt;
+  const ty = mode === 0 ? heightAt(camX, camZ) + 30 : 60;
+  camY += (ty - camY) * Math.min(1, dt * 2);
+  ccx = Math.floor(camX / S); ccz = Math.floor(camZ / S);
+  if (ccx !== lastCcx || ccz !== lastCcz) {
+    lastCcx = ccx; lastCcz = ccz;
+    const lim = (R + 1.5) * (R + 1.5);
+    for (let s = 0; s < D * D; s++) if (slotState[s] !== 0) {
+      const dx = slotCx[s] - ccx, dz = slotCz[s] - ccz;
+      if (dx * dx + dz * dz > lim) { if (slotState[s] === 3) never++; else if (slotState[s] === 1 || slotState[s] === 4) dropped++; if (slotCols[s]) { storBytes -= slotBytes[s]; slotCols[s] = null; } slotState[s] = 0; if (pendBuf[s]) { freeBuf(pendBuf[s]); pendBuf[s] = null; } }
+    }
+  }
+  pump(); upload();
+  // matrices (camera-relative: view has no translation)
+  const pitch = mode === 0 ? -0.18 : 0, cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const fx = Math.sin(yaw) * cp, fy = sp, fz = Math.cos(yaw) * cp;
+  let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;
+  const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+  view[0] = rx; view[1] = ux; view[2] = -fx; view[3] = 0;
+  view[4] = 0; view[5] = uy; view[6] = -fy; view[7] = 0;
+  view[8] = rz; view[9] = uz; view[10] = -fz; view[11] = 0;
+  view[12] = 0; view[13] = 0; view[14] = 0; view[15] = 1;
+  const near = 0.3, far = (R + 2) * S * 1.5, fov = 1 / Math.tan(0.6), asp = canvas.width / canvas.height;
+  proj.fill(0); proj[0] = fov / asp; proj[5] = fov; proj[10] = (far + near) / (near - far); proj[11] = -1; proj[14] = 2 * far * near / (near - far);
+  mul(vp, proj, view); gl.uniformMatrix4fv(uVP, false, vp);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  quadsDrawn = 0; drawCalls = 0;
+  const hx = Math.sin(yaw), hz = Math.cos(yaw);
+  for (let s = 0; s < D * D; s++) {
+    if (slotState[s] !== 2 || slotN[s] === 0) continue;
+    const ox = slotCx[s] * S - camX, oz = slotCz[s] * S - camZ;
+    if ((ox + 16) * hx + (oz + 16) * hz < -40) continue; // behind the camera
+    gl.bindVertexArray(slotVao[s]); gl.uniform3f(uOff, ox, -camY, oz);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, slotN[s]); quadsDrawn += slotN[s]; drawCalls++;
+  }
+  emaJs += ((performance.now() - t0) - emaJs) * 0.05;
+  const now = performance.now(), el = (now - startT) / 1000;
+  while (chunkWin.length && now - chunkWin[0] > 5000) chunkWin.shift();
+  if (now - lastHud > 500) { lastHud = now; updateHud(el); }
+  if (el - lastSample >= 15) { lastSample = el; sample(el); }
+  if (now - lastBeat > 5000) { lastBeat = now; beat(el, false); }
+}
+
+function stats(el) {
+  const p95 = pct(0.95), avg = (() => { const n = Math.min(ftN, 600); let s = 0; for (let i = 0; i < n; i++) s += FT[i]; return n ? s / n : 0; })();
+  let mx = 0; for (let i = 0; i < Math.min(ftN, 600); i++) if (FT[i] > mx) mx = FT[i];
+  let loaded = 0, pend = 0, total = 0;
+  for (let s = 0; s < D * D; s++) {
+    const dx = slotCx[s] - ccx, dz = slotCz[s] - ccz;
+    if (slotState[s] === 0 || dx * dx + dz * dz > R * R) continue;
+    if (slotState[s] === 2) loaded++; else pend++;
+  }
+  for (let i = 0; i < NW; i++) total += inflight[i];
+  return { p95, avg, mx, loaded, pend, total, cps: chunkWin.length / 5, mem: trackedMB() };
+}
+function mbPerCol(st, mt) { return (mt / Math.max(1, st.loaded)).toFixed(2); }
+function updateHud(el) {
+  const st = stats(el), m = st.mem, mt = m.gl + m.cpu + m.wk + m.st, busy = Math.min(999, busyMs / (NW * Math.max(el, 0.1) * 10));
+  hud.textContent =
+    'FPS ' + (st.avg ? (1000 / st.avg).toFixed(1) : '-') + '  frame avg ' + st.avg.toFixed(1) + '  p95 ' + st.p95.toFixed(1) + '  max ' + st.mx.toFixed(0) + ' ms  stalls>50ms ' + stalls + '\n' +
+    'JS work/frame ' + emaJs.toFixed(2) + ' ms  upload ' + emaUp.toFixed(2) + ' ms\n' +
+    'Chunks ' + st.loaded + '/' + offN + ' (R' + R + ')  waiting ' + st.pend + '  in flight ' + st.total + '  ' + st.cps.toFixed(1) + ' chunks/s  workers busy ' + busy.toFixed(0) + '%\n' +
+    'Worker gen ' + emaTg.toFixed(2) + ' + store ' + emaTs.toFixed(2) + (LIGHT ? ' + light ' + (emaL1 + emaL2 + emaL3).toFixed(2) + ' (sideways ' + emaL2.toFixed(2) + ')' : '') + ' + mesh ' + emaTm.toFixed(2) + ' ms (x' + NW + ' workers, ' + NSEC * 32 + ' high, ' + (OPT ? 'optimized' : 'old') + ')\n' +
+    'Quads drawn ' + quadsDrawn + '  draws ' + drawCalls + '  dropped quads ' + overflowQuads + '  nbr ' + STRAT + '  collapse ' + (COLL ? 'on' : 'off') + '  ' + (SIZED ? 'sized' : 'fixed') + ' bufs\n' +
+    'Tracked mem ' + mt.toFixed(1) + ' MB (storage ' + m.st.toFixed(1) + ', GL ' + m.gl.toFixed(1) + ', CPU bufs ' + m.cpu.toFixed(1) + ', worker ' + m.wk.toFixed(1) + ') = ' + mbPerCol(st, mt) + ' MB/col  GL slots ' + glSlots + '  reallocs ' + reallocs + '\n' +
+    'Speed ' + speed + ' b/s  pos ' + camX.toFixed(0) + ',' + camZ.toFixed(0) + '  alt ' + camY.toFixed(0) + '  time ' + fmtT(el) + (prevNote ? '\n' + prevNote : '') + '\nWorkers: ' + (workersReady ? workerMode + (workerMode === 'fake' ? ' = MAIN THREAD FALLBACK, numbers not representative' : '') : 'starting (' + workerMode + ') ' + workerErr);
+}
+function sample(el) {
+  const st = stats(el), m = st.mem, mt = m.gl + m.cpu + m.wk + m.st;
+  if (!firstP95 && el >= 14) firstP95 = st.p95;
+  timeline.push(fmtT(el).padStart(5) + '  fps ' + (st.avg ? (1000 / st.avg).toFixed(0) : '-').padStart(3) + '  p95 ' + st.p95.toFixed(1).padStart(5) + 'ms  stalls ' + String(stalls).padStart(3) +
+    '  chunks/s ' + st.cps.toFixed(1).padStart(5) + '  loaded ' + st.loaded + '/' + offN + '  gen ' + emaTg.toFixed(1) + ' st ' + emaTs.toFixed(1) + ' mesh ' + emaTm.toFixed(1) + 'ms  busy ' + Math.min(999, busyMs / (NW * Math.max(el, .1) * 10)).toFixed(0) + '%' + '  tracked ' + mt.toFixed(1) + 'MB (stor ' + m.st.toFixed(0) + ')  ' + mbPerCol(st, mt) + 'MB/col  bufs ' + bufCreated + '  glslots ' + glSlots);
+  if (timeline.length > 60) timeline.shift();
+}
+function beat(el, clean) {
+  try { localStorage.setItem('fnd_wb', JSON.stringify({ t: Math.round(el), clean: clean, R: R, NW: NW, speed: speed, mode: mode, last: timeline[timeline.length - 1] || '' })); } catch (e) {}
+}
+function report() {
+  const el = running ? (lastEl = (performance.now() - startT) / 1000) : lastEl, n = Math.max(1, nStore), mb = x => (x / n / 1048576).toFixed(3);
+  let unm = 0; for (let s = 0; s < D * D; s++) if (slotState[s] === 3) unm++;
+  const lines = ['Foundry worker benchmark (step 3)', navigator.userAgent, 'Settings: ring ' + R + ', workers ' + NW + ', speed ' + speed + ' b/s, ' + PIPE + ' in flight per worker (refill on result' + (PIPE >= 8 ? '' : ', also each frame') + '), mode ' + (mode ? 'through caves' : 'over surface') + ', section 32, height ' + NSEC * 32 + ' (' + NSEC + ' sections), generator ' + (OPT ? 'optimized' : 'old') + ', caves threshold ' + CFGO.thr,
+    'Neighbours ' + (STRAT === 'A' ? 'A (mesh after all 8 neighbours exist)' : 'B (34x34 border, mesh at once)') + ', collapse ' + (COLL ? 'on' : 'off') + ', buffers ' + (SIZED ? 'sized to quad count' : 'fixed 128 KB') + ', storage ' + (CFGO.pal ? 'palette-packed' : 'plain 2 bytes/cell') + ', light ' + (LIGHT ? 'on' : 'off'),
+    'Workers: ' + workerMode + (workersReady ? '' : ' (not ready)') + ', elapsed ' + fmtT(el) + ', first-sample p95 ' + firstP95.toFixed(1) + ' ms',
+    'Per column (mean of ' + nStore + '): storage MB collapse ON ' + mb(sumColl) + ', collapse OFF ' + mb(sumFull) + ', palette ' + mb(sumPal) + ';  gen ' + emaTg.toFixed(2) + ' store ' + emaTs.toFixed(2) + ' mesh ' + emaTm.toFixed(2) + ' ms' + (LIGHT ? ';  light ' + emaL1.toFixed(2) + ' (height pass) + ' + emaL2.toFixed(2) + ' (sideways) + ' + emaL3.toFixed(2) + ' (nibble pack) ms' : ''),
+    'Worker busy ' + Math.min(999, busyMs / (NW * Math.max(el, .1) * 10)).toFixed(0) + '%, meshed columns/s over run ' + (chunksDone / Math.max(el, .1)).toFixed(1) + ', first visible column after ' + (firstVis < 0 ? '-' : firstVis.toFixed(2)) + ' s, after 90 deg turn ' + (turnLat.length ? turnLat.map(x => x.toFixed(2)).join(', ') + ' s' : '- (turn at 20 s then every 45 s, or tap Turn 90)'),
+    'Columns dropped before finishing ' + dropped + ', generated but never meshed ' + never + ' (+' + unm + ' waiting now), fixed-buffer overflow quads ' + overflowQuads,
+    'Heap: read from Safari Web Inspector on a connected Mac (no in-page figure).', prevNote].concat(notes, ['', 'Timeline (every 15 s):'], timeline.slice(-20));
+  return lines.join('\n');
+}
+
+// UI
+function applySettings() {
+  NSEC = +$('hgt').value; OPT = +$('gen').value; STRAT = $('strat').value; COLL = +$('coll').value; SIZED = +$('buf').value; LIGHT = +$('light').value;
+  CFGO = { strat: STRAT, coll: COLL, pal: +$('pal').value, light: LIGHT, sized: SIZED, thr: +$('caves').value };
+  for (let s = 0; s < MAXSLOTS; s++) if (slotBuf[s]) { gl.deleteBuffer(slotBuf[s]); gl.deleteVertexArray(slotVao[s]); slotBuf[s] = null; slotVao[s] = null; }
+  glSlots = 0; glBytes = 0; reallocs = 0; slotCap.fill(0); freeBufs.length = 0; bufCreated = 0;
+  R = +$('ring').value; D = 2 * R + 3; NW = +$('work').value; PIPE = +$('pipe').value; speed = +$('speed').value; mode = +$('mode').value;
+  makeWorkers(); resetChunks();
+}
+function begin() {
+    applySettings(); running = true; startT = performance.now(); lastSample = 0; lastBeat = 0; ftN = 0; ftI = 0; stalls = 0; firstP95 = 0; timeline.length = 0; prevNote = '';
+    camX = 0; camZ = 0; camY = 120; yaw = 0; simT = 0; chunksDone = 0; chunkWin.length = 0;
+    $('go').textContent = 'Stop'; $('go').className = 'stop';
+}
+$('go').onclick = () => {
+  if (!running) {
+    begin();
+  } else {
+    report(); running = false; beat((performance.now() - startT) / 1000, true); $('go').textContent = 'Start'; $('go').className = '';
+    hud.textContent = report();
+  }
+};
+['ring', 'work', 'speed', 'mode', 'pipe', 'hgt', 'gen', 'strat', 'coll', 'buf', 'light', 'pal', 'caves'].forEach(id => $(id).onchange = () => { if (running) begin(); });
+$('copy').onclick = () => { navigator.clipboard.writeText(report()).catch(() => {}); };
+$('turn').onclick = () => { yaw += Math.PI / 2; turnT = performance.now(); turnPend = true; };
+const show = () => { hud.textContent = report(); };
+// edit test: re-mesh a section and the neighbouring column's section after an edit on their shared border (own cost, then neighbour cost)
+$('edit').onclick = async () => {
+  if (!running) { notes.push('Edit test: start a run first.'); return show(); }
+  const cand = [];
+  for (let k = 0; k < offN && cand.length < 10; k++) {
+    const cx = ccx + offs[2 * k], cz = ccz + offs[2 * k + 1], s = slotOf(cx, cz), s2 = slotOf(cx + 1, cz);
+    if (slotState[s] === 2 && slotCx[s] === cx && slotCz[s] === cz && slotState[s2] === 2 && slotCx[s2] === cx + 1 && slotCz[s2] === cz && ready8(cx, cz) && ready8(cx + 1, cz)) cand.push([cx, cz]);
+  }
+  const job = (s, cx, cz, sy) => new Promise(res => { const t = performance.now(); if (slotState[s] !== 2 || slotCx[s] !== cx || slotCz[s] !== cz || !ready8(cx, cz)) return res(null); sendMesh(s, cx, cz, sy, m => res(m ? performance.now() - t : null)); });
+  let a = 0, b = 0, n = 0;
+  for (const [cx, cz] of cand) {
+    const s = slotOf(cx, cz), s2 = slotOf(cx + 1, cz); if (!slotCols[s]) continue; const sy = slotCols[s].findIndex(c => c.k >= 2); if (sy < 0) continue;
+    const x = await job(s, cx, cz, sy), y = await job(s2, cx + 1, cz, sy); if (x !== null && y !== null) { a += x; b += y; n++; }
+  }
+  notes.push(n ? 'Edit test (' + STRAT + ', ' + n + ' edits): re-mesh own section ' + (a / n).toFixed(2) + ' ms, neighbouring column section ' + (b / n).toFixed(2) + ' ms (round trip incl. building the border and unpacking storage; same path for A and B).' : 'Edit test: no loaded columns with all neighbours yet.');
+  show();
+};
+// storage test: getBlock cost, plain 2-byte layout vs palette-packed, on columns held in memory
+$('stor').onclick = () => {
+  const plain = [], packed = [];
+  for (let s = 0; s < D * D && plain.length < 40; s++) {
+    if ((slotState[s] !== 2 && slotState[s] !== 3) || !slotCols[s]) continue;
+    for (const c of slotCols[s]) { if (c.k === 2) { plain.push(c.u); packed.push(packCells(c.u)); } else if (c.k === 3) { const u = new Uint16Array(32768); unpackCells(c.pk, u); plain.push(u); packed.push(c.pk); } }
+  }
+  if (!plain.length) { notes.push('Storage test: run first so columns are loaded.'); return show(); }
+  const N = 4e6, idx = new Int32Array(4096).map((_, i) => (Math.imul(i, 2654435761) >>> 0) % 32768); let acc = 0;
+  let t = performance.now(); for (let i = 0; i < N; i++) acc += plain[i % plain.length][idx[i & 4095]]; const a = (performance.now() - t) / N * 1e6;
+  t = performance.now(); for (let i = 0; i < N; i++) acc += getCell(packed[i % packed.length], idx[i & 4095]); const b = (performance.now() - t) / N * 1e6;
+  let pb = 0, bits = {}; for (const p of packed) { pb += p.w.byteLength + p.pal.byteLength; bits[p.bits] = (bits[p.bits] || 0) + 1; }
+  notes.push('Storage test (' + plain.length + ' mixed sections): getBlock plain ' + a.toFixed(1) + ' ns, palette ' + b.toFixed(1) + ' ns; bytes per section plain 65536, palette ' + (pb / packed.length).toFixed(0) + ' (bits histogram ' + JSON.stringify(bits) + ') ' + (acc & 1));
+  show();
+};
+// noise test: same height maths in integer fixed point on plain JS, WebAssembly SIMD and WebGPU, plus the float generator's heightAt for reference
+const NS1 = 1337, NS2 = 1354, NS3 = 1436;
+function h2i(a, b, s) { let h = Math.imul(a, 0x27d4eb2d) ^ Math.imul(b, 0x165667b1) ^ s; h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h, 0x297a2d39); h ^= h >>> 15; return h & 4095; }
+function vni(X, Z, sh, s) {
+  const m = (1 << sh) - 1, gx = X >> sh, gz = Z >> sh, fx = (X & m) << (12 - sh), fz = (Z & m) << (12 - sh);
+  const sx = (((fx * fx) >> 12) * (12288 - 2 * fx)) >> 12, sz = (((fz * fz) >> 12) * (12288 - 2 * fz)) >> 12;
+  const a = h2i(gx, gz, s), b = h2i(gx + 1, gz, s), c = h2i(gx, gz + 1, s), d = h2i(gx + 1, gz + 1, s);
+  const t = a + (((b - a) * sx) >> 12), u = c + (((d - c) * sx) >> 12); return t + (((u - t) * sz) >> 12);
+}
+function heightPassI(x0, z0, out) { let i = 0; for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) { const X = x0 + x, Z = z0 + z; out[i++] = 70 + ((vni(X, Z, 6, NS1) * 96 + vni(X, Z, 4, NS2) * 40 + vni(X, Z, 3, NS3) * 16) >> 12); } }
+function buildWasm() {
+  const u = n => { const o = []; do { let b = n & 127; n >>>= 7; if (n) b |= 128; o.push(b); } while (n); return o; };
+  const sl = n => { const o = []; for (;;) { const b = n & 127; n >>= 7; if ((n === 0 && !(b & 64)) || (n === -1 && (b & 64))) { o.push(b); return o; } o.push(b | 128); } };
+  const FDo = (op, ...r) => [0xfd, ...u(op), ...r], I = n => [0x41, ...sl(n)], C = n => [...I(n), ...FDo(0x11)];
+  const ADD = FDo(0xae), SUB = FDo(0xb1), MUL = FDo(0xb5), AND = FDo(0x4e), XOR = FDo(0x51);
+  const SHL = n => [...I(n), ...FDo(0xab)], SHR = n => [...I(n), ...FDo(0xac)], SHRU = n => [...I(n), ...FDo(0xad)];
+  const G = i => [0x20, ...u(i)], St = i => [0x21, ...u(i)], T = i => [0x22, ...u(i)];
+  const X = 4, Z = 5, GX = 6, GZ = 7, SX = 8, SZ = 9, A = 10, B = 11, CC = 12, DD = 13, TM = 14, T1 = 15, T2 = 16, R1 = 17, R2 = 18, R3 = 19;
+  const hash = (gx, gz, seed) => [...gx, ...C(0x27d4eb2d), ...MUL, ...gz, ...C(0x165667b1), ...MUL, ...XOR, ...C(seed), ...XOR,
+    ...T(TM), ...G(TM), ...SHRU(15), ...XOR, ...C(0x2c1b3c6d), ...MUL, ...T(TM), ...G(TM), ...SHRU(12), ...XOR, ...C(0x297a2d39), ...MUL, ...T(TM), ...G(TM), ...SHRU(15), ...XOR, ...C(4095), ...AND];
+  const oct = (sh, seed, dst) => { const m = (1 << sh) - 1, gx1 = [...G(GX), ...C(1), ...ADD], gz1 = [...G(GZ), ...C(1), ...ADD];
+    return [...G(X), ...SHR(sh), ...St(GX), ...G(Z), ...SHR(sh), ...St(GZ),
+      ...G(X), ...C(m), ...AND, ...SHL(12 - sh), ...St(SX), ...G(Z), ...C(m), ...AND, ...SHL(12 - sh), ...St(SZ),
+      ...G(SX), ...G(SX), ...MUL, ...SHR(12), ...C(12288), ...G(SX), ...SHL(1), ...SUB, ...MUL, ...SHR(12), ...St(SX),
+      ...G(SZ), ...G(SZ), ...MUL, ...SHR(12), ...C(12288), ...G(SZ), ...SHL(1), ...SUB, ...MUL, ...SHR(12), ...St(SZ),
+      ...hash(G(GX), G(GZ), seed), ...St(A), ...hash(gx1, G(GZ), seed), ...St(B), ...hash(G(GX), gz1, seed), ...St(CC), ...hash(gx1, gz1, seed), ...St(DD),
+      ...G(A), ...G(B), ...G(A), ...SUB, ...G(SX), ...MUL, ...SHR(12), ...ADD, ...St(T1),
+      ...G(CC), ...G(DD), ...G(CC), ...SUB, ...G(SX), ...MUL, ...SHR(12), ...ADD, ...St(T2),
+      ...G(T1), ...G(T2), ...G(T1), ...SUB, ...G(SZ), ...MUL, ...SHR(12), ...ADD, ...St(dst)]; };
+  const body = [0x03, 0x40,
+    ...G(0), ...G(3), ...I(7), 0x71, ...I(2), 0x74, 0x6a, ...FDo(0x11), 0xfd, ...u(0x0c), ...[0, 1, 2, 3].flatMap(v => [v, 0, 0, 0]), ...ADD, ...St(X),
+    ...G(1), ...G(3), ...I(3), 0x75, 0x6a, ...FDo(0x11), ...St(Z),
+    ...oct(6, NS1, R1), ...oct(4, NS2, R2), ...oct(3, NS3, R3),
+    ...G(2), ...G(3), ...I(4), 0x74, 0x6a,
+    ...C(70), ...G(R1), ...C(96), ...MUL, ...G(R2), ...C(40), ...MUL, ...ADD, ...G(R3), ...C(16), ...MUL, ...ADD, ...SHR(12), ...ADD,
+    ...FDo(0x0b, 4, 0), ...G(3), ...I(1), 0x6a, 0x22, 3, ...I(256), 0x49, 0x0d, 0, 0x0b, 0x0b];
+  const code = [2, 1, 0x7f, 20, 0x7b, ...body], sec = (id, c) => [id, ...u(c.length), ...c], fn = [...u(code.length), ...code];
+  return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...sec(1, [1, 0x60, 3, 0x7f, 0x7f, 0x7f, 0]), ...sec(3, [1, 0]), ...sec(5, [1, 0, 1]), ...sec(7, [2, 1, 0x68, 0, 0, 1, 0x6d, 2, 0]), ...sec(10, [1, ...fn])]);
+}
+const WGSL = `struct P{x0:i32,z0:i32,a:u32,b:u32};@group(0)@binding(0) var<storage,read_write> o:array<i32>;@group(0)@binding(1) var<uniform> p:P;
+fn h2(a:i32,b:i32,s:u32)->u32{var h=(bitcast<u32>(a)*0x27d4eb2du)^(bitcast<u32>(b)*0x165667b1u)^s;h^=h>>15u;h*=0x2c1b3c6du;h^=h>>12u;h*=0x297a2d39u;h^=h>>15u;return h&4095u;}
+fn vn(X:i32,Z:i32,sh:u32,s:u32)->i32{let m=(1i<<sh)-1i;let gx=X>>sh;let gz=Z>>sh;let fx=(X&m)<<(12u-sh);let fz=(Z&m)<<(12u-sh);
+let sx=(((fx*fx)>>12u)*(12288i-2i*fx))>>12u;let sz=(((fz*fz)>>12u)*(12288i-2i*fz))>>12u;
+let a=i32(h2(gx,gz,s));let b=i32(h2(gx+1,gz,s));let c=i32(h2(gx,gz+1,s));let d=i32(h2(gx+1,gz+1,s));
+let t=a+(((b-a)*sx)>>12u);let u=c+(((d-c)*sx)>>12u);return t+(((u-t)*sz)>>12u);}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3<u32>){let i=id.x;let tile=i/1024u;let c=i%1024u;
+let X=p.x0+i32(tile*32u+(c&31u));let Z=p.z0+i32(c>>5u);o[i]=70i+((vn(X,Z,6u,1337u)*96i+vn(X,Z,4u,1354u)*40i+vn(X,Z,3u,1436u)*16i)>>12u);}`;
+$('noise').onclick = async () => {
+  if (running) { notes.push('Noise test: tap Stop first (it needs the main thread).'); return show(); }
+  const out = new Int32Array(1024), ref = new Int32Array(1024), sum = a => { let q = 0; for (let i = 0; i < 1024; i++) q = (Math.imul(q, 31) + a[i]) | 0; return q; };
+  const timeIt = fn => { let n = 0; const t = performance.now(); while (performance.now() - t < 1500) { fn(n); n += 20; } return n / ((performance.now() - t) / 1000); };
+  hud.textContent = 'Noise test running (about 6 s)...'; await new Promise(r => setTimeout(r, 50));
+  heightPassI(5000, 7000, ref); const rs = sum(ref);
+  const fl = timeIt(n => { for (let k = 0; k < 20; k++) for (let i = 0; i < 1024; i++) out[i] = heightAt((n + k) * 32 + (i & 31), 2000 + (i >> 5)); });
+  const js = timeIt(n => { for (let k = 0; k < 20; k++) heightPassI((n + k) * 32, 2000, out); });
+  notes.push('Noise (tiles of 32x32 columns/s): float heightAt (generator) ' + fl.toFixed(0) + ', integer JS ' + js.toFixed(0) + ' (' + (js * 1024 / 1e6).toFixed(2) + ' M columns/s)');
+  try { const ex = new WebAssembly.Instance(new WebAssembly.Module(buildWasm()), {}).exports; ex.h(5000, 7000, 0); const ok = sum(new Int32Array(ex.m.buffer, 0, 1024)) === rs;
+    const w = timeIt(n => { for (let k = 0; k < 20; k++) { ex.h((n + k) * 32, 2000, 0); out.set(new Int32Array(ex.m.buffer, 0, 1024)); } });
+    notes.push('WebAssembly SIMD: ' + w.toFixed(0) + ' tiles/s = ' + (w / js).toFixed(2) + 'x integer JS, ' + (w / fl).toFixed(2) + 'x float JS, exact match with JS: ' + ok); } catch (e) { notes.push('WebAssembly SIMD failed: ' + e); }
+  try { if (!navigator.gpu) throw 'navigator.gpu not available in this browser'; const ad = await navigator.gpu.requestAdapter(); if (!ad) throw 'no adapter'; const dv = await ad.requestDevice(), TN = 256, SZ = TN * 4096;
+    const mod = dv.createShaderModule({ code: WGSL }), info = await mod.getCompilationInfo(), errs = info.messages.filter(x => x.type === 'error'); if (errs.length) throw 'shader errors: ' + errs.map(x => x.lineNum + ':' + x.message).join(' | ');
+    const pl = dv.createComputePipeline({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+    const ob = dv.createBuffer({ size: SZ, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }), rb = dv.createBuffer({ size: SZ, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), ub = dv.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const bg = dv.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ob } }, { binding: 1, resource: { buffer: ub } }] });
+    const run = async x0 => { dv.queue.writeBuffer(ub, 0, new Int32Array([x0, 7000, 0, 0])); const e = dv.createCommandEncoder(), p = e.beginComputePass(); p.setPipeline(pl); p.setBindGroup(0, bg); p.dispatchWorkgroups(TN * 16); p.end(); e.copyBufferToBuffer(ob, 0, rb, 0, SZ); dv.queue.submit([e.finish()]); await rb.mapAsync(GPUMapMode.READ); const r = new Int32Array(rb.getMappedRange().slice(0)); rb.unmap(); return r; };
+    const g0 = (await run(5000)).subarray(0, 1024); const ok = sum(g0) === rs; if (!ok) { let bad = 0, ex = []; for (let i = 0; i < 1024; i++) if (g0[i] !== ref[i]) { bad++; if (ex.length < 4) ex.push(i + ':js ' + ref[i] + ' gpu ' + g0[i]); } notes.push('WebGPU mismatch: ' + bad + '/1024 cells differ, e.g. ' + ex.join(', ')); } let n = 0; const t = performance.now(); while (performance.now() - t < 1500) { await run(n * 32); n += TN; } const g = n / ((performance.now() - t) / 1000);
+    notes.push((ok ? '' : 'INVALID, results wrong: ') + 'WebGPU (' + TN + ' tiles per dispatch, includes readback): ' + g.toFixed(0) + ' tiles/s = ' + (g / js).toFixed(2) + 'x integer JS, exact match: ' + ok); } catch (e) { notes.push('WebGPU: ' + e); }
+  show();
+};
+
+try {
+  const p = JSON.parse(localStorage.getItem('fnd_wb') || 'null');
+  if (p && !p.clean) prevNote = 'Previous run ended without Stop after ' + fmtT(p.t) + ' (ring ' + p.R + ', workers ' + p.NW + ', speed ' + p.speed + '). The page may have been killed for memory, or you left the tab. LAST READING: ' + p.last;
+  else if (p) prevNote = 'Previous run stopped cleanly after ' + fmtT(p.t) + '.';
+  if (prevNote) hud.textContent += '\n' + prevNote;
+} catch (e) {}
+requestAnimationFrame(frame);
+</script></body></html>

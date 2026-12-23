@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foundry Wrap Check</title>
+<style>
+  :root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--ok:#0a7d33;--bad:#c4161c;--card:#f4f4f2;--line:#ddd}
+  @media(prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#999;--ok:#4cd27a;--bad:#ff6b6b;--card:#222;--line:#383838}}
+  body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:15px/1.4 -apple-system,system-ui,sans-serif;max-width:760px;margin:auto}
+  h1{font-size:20px;margin:0 0 4px} h2{font-size:16px;margin:24px 0 8px}
+  .sub{color:var(--mut);margin:0 0 12px}
+  #banner{padding:14px;border-radius:10px;font-weight:600;font-size:17px;background:var(--card);margin:12px 0}
+  #banner.ok{color:var(--ok)} #banner.bad{color:var(--bad)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  td.n{font-variant-numeric:tabular-nums} .p{color:var(--ok);font-weight:600} .f{color:var(--bad);font-weight:600}
+  code,.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  .card{background:var(--card);border-radius:10px;padding:12px}
+  label{display:inline-block;margin:4px 10px 4px 0;font-size:13px;color:var(--mut)}
+  input{width:90px;font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+  #out{margin-top:8px;font-family:ui-monospace,Menlo,monospace;font-size:13px;white-space:pre-wrap}
+  button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+  .grp td{background:var(--card);font-weight:600}
+  #world{width:100%;max-width:520px;aspect-ratio:1;display:block;margin:8px auto;border-radius:10px;touch-action:none;background:var(--card)}
+  .sticks{display:flex;justify-content:space-between;max-width:520px;margin:auto;padding:4px 8px}
+  .stickbox{text-align:center;font-size:12px;color:var(--mut)}
+  .stick{position:relative;width:130px;height:130px;border-radius:50%;background:var(--card);border:2px solid var(--line);touch-action:none;user-select:none;-webkit-user-select:none;margin:4px auto}
+  .knob{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;pointer-events:none}
+  .stick.a .knob{background:#2f7df6}.stick.b .knob{background:#f08a1c}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:8px 0}
+  button.on{background:var(--fg);color:var(--bg)}
+  #read{max-width:520px;margin:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap}
+  .legend{max-width:520px;margin:6px auto;font-size:12px;color:var(--mut)}
+</style>
+</head>
+<body>
+<h1>Foundry Wrap Check</h1>
+<p class="sub">Step 7: wrap and hash helpers. Runs on this page, nothing is loaded from anywhere. Re-run after any change.</p>
+<div id="banner">Running…</div>
+<div id="failedlist" style="margin:6px 0"></div>
+<button id="rerun">Run again</button>
+
+<h2>World demo: two dots on a looping map</h2>
+<p class="sub">The square is the whole world. Push a dot off any edge and it comes back on the opposite side. Left stick moves the blue dot, right stick moves the orange dot. Up on a stick is up on the map.</p>
+<canvas id="world" width="520" height="520"></canvas>
+<div class="legend">
+  <b style="color:#2f7df6">Blue</b> = dot A, <b style="color:#f08a1c">orange</b> = dot B.
+  <b style="color:#1f9d55">Green line</b> = shortest path using the wrap helpers (it leaves one edge and re-enters on the other when that is shorter).
+  <b style="color:#c4161c">Red dashed</b> = what plain subtraction would think.
+</div>
+<div class="sticks">
+  <div class="stickbox"><div class="stick a" id="stickA"><div class="knob"></div></div>Move blue</div>
+  <div class="stickbox"><div class="stick b" id="stickB"><div class="knob"></div></div>Move orange</div>
+</div>
+<div class="btnrow">
+  <button id="btnPath">Show shortest path</button>
+  <button id="btnWalk">Walk blue to orange</button>
+  <button id="btnReset">Reset dots</button>
+  <label>world size <select id="wsize"><option>48</option><option selected>96</option><option>288</option><option>20480</option></select></label>
+</div>
+<div id="read"></div>
+
+<h2>Try it yourself</h2>
+<div class="card">
+  <label>a <input id="a" type="number" value="-1"></label>
+  <label>b <input id="b" type="number" value="287"></label>
+  <label>world size <input id="s" type="number" value="288"></label><br>
+  <label>seed <input id="seed" type="number" value="12345"></label>
+  <label>cell x <input id="cx" type="number" value="-3"></label>
+  <label>cell z <input id="cz" type="number" value="8"></label>
+  <div id="out"></div>
+</div>
+
+<h2>Tests</h2>
+<table id="tests"><thead><tr><th></th><th>Check</th><th>Detail</th></tr></thead><tbody></tbody></table>
+
+<h2>Worked examples (input → result)</h2>
+<table id="ex"><thead><tr><th>Call</th><th>Result</th></tr></thead><tbody></tbody></table>
+
+<script>
+// ==WRAP==
+// Foundry wrap and hash helpers (step 7). Pure functions, no state, no page code.
+// Paste this block into the game / a worker as it is.
+
+// Wrap v into [0, size). Works for negative values and values many sizes away.
+function wrap(v, size) {
+  const r = v % size;
+  return r < 0 ? r + size : r + 0;   // "+ 0" turns -0 into 0
+}
+
+// Shortest signed difference a - b on a ring of the given size, in [-size/2, size/2).
+// For an even size an exact half-way gap always returns -size/2 (one consistent answer).
+// Inputs need not be wrapped first.
+function wrapDelta(a, b, size) {
+  const half = size / 2;
+  return wrap(a - b + half, size) - half;
+}
+
+// Wrapped distance squared on a 2D torus (never subtract raw coordinates).
+function wrapDist2(ax, az, bx, bz, sizeX, sizeZ) {
+  const dx = wrapDelta(ax, bx, sizeX);
+  const dz = wrapDelta(az, bz, sizeZ);
+  return dx * dx + dz * dz;
+}
+
+// Integer cell hash -> unsigned 32-bit. Depends only on (seed, cx, cz, salt).
+function cellHash(seed, cx, cz, salt) {
+  let h = (seed | 0) ^ Math.imul(salt | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (cx | 0), 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h ^ (cz | 0), 0xc2b2ae35);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x27d4eb2f);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x165667b1);
+  h ^= h >>> 13;
+  return h >>> 0;
+}
+
+// Same, but wraps the cell coordinates onto a cellsX by cellsZ grid first,
+// so a cell and its twin across the seam always give the same hash.
+function cellHashWrapped(seed, cx, cz, cellsX, cellsZ, salt) {
+  return cellHash(seed, wrap(cx, cellsX), wrap(cz, cellsZ), salt);
+}
+
+// Hash -> float in [0, 1).
+function hashToUnit(h) {
+  return (h >>> 0) / 4294967296;
+}
+// ==ENDWRAP==
+</script>
+
+<script>
+// ---------- test harness (not part of the game) ----------
+const results = [];
+function group(name){ results.push({group:name}); }
+// each check: name, pass boolean, detail text
+function check(name, pass, detail){ results.push({name, pass:!!pass, detail:detail||''}); }
+function expect(name, actual, expected){
+  const pass = Object.is(actual, expected);
+  check(name, pass, 'got ' + actual + (pass ? '' : ', expected ' + expected));
+}
+// property test: runs fn many times, reports count and first failure
+function property(name, N, fn){
+  let fail = null;
+  for (let i = 0; i < N && !fail; i++) { const r = fn(i); if (r) fail = r; }
+  check(name + ' (' + N.toLocaleString() + ' random cases)', !fail, fail || 'no failures');
+}
+// small seeded PRNG so a failure can be reproduced
+function rng(seed){ let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+
+function runAll(){
+  results.length = 0;
+  const SIZES = [288, 96, 20480, 7];
+
+  group('wrap');
+  for (const S of SIZES) {
+    expect(`wrap(0, ${S})`, wrap(0, S), 0);
+    expect(`wrap(${S-1}, ${S})`, wrap(S-1, S), S-1);
+    expect(`wrap(${S}, ${S})`, wrap(S, S), 0);
+    expect(`wrap(${S+1}, ${S})`, wrap(S+1, S), 1);
+    expect(`wrap(-1, ${S})`, wrap(-1, S), S-1);
+    expect(`wrap(-${S}, ${S}) is +0, not -0`, wrap(-S, S), 0);
+    expect(`wrap(-${S+1}, ${S})`, wrap(-S-1, S), S-1);
+    expect(`wrap(${5*S+3}, ${S})`, wrap(5*S+3, S), 3);
+    expect(`wrap(-${5*S+3}, ${S})`, wrap(-5*S-3, S), S-3);
+  }
+  expect('wrap(2147483647, 20480)', wrap(2147483647, 20480), 2147483647 % 20480);
+  expect('wrap(-2147483648, 20480)', wrap(-2147483648, 20480), ((-2147483648 % 20480) + 20480) % 20480);
+  expect('wrap(1000000000005, 20480)', wrap(1e12+5, 20480), (1e12+5) % 20480);
+  expect('wrap(-0.5, 10)', wrap(-0.5, 10), 9.5);
+  expect('wrap(10.25, 10)', wrap(10.25, 10), 0.25);
+  { const r = rng(1);
+    property('wrap always lands in [0, size)', 20000, i => {
+      const S = SIZES[i % 4], v = (r() - 0.5) * 1e7, w = wrap(v, S);
+      return (w >= 0 && w < S) ? null : `wrap(${v}, ${S}) = ${w}`;
+    }); }
+
+  group('wrapDelta (shortest difference on the torus)');
+  for (const S of SIZES) {
+    const h = S / 2;
+    expect(`size ${S}: delta(0,0)`, wrapDelta(0,0,S), 0);
+    expect(`size ${S}: delta(1,0)`, wrapDelta(1,0,S), 1);
+    expect(`size ${S}: delta(0,1)`, wrapDelta(0,1,S), -1);
+    expect(`size ${S}: delta(0,${S-1}) forward across seam`, wrapDelta(0,S-1,S), 1);
+    expect(`size ${S}: delta(${S-1},0) backward across seam`, wrapDelta(S-1,0,S), -1);
+    expect(`size ${S}: delta(${S+3},2) unwrapped input`, wrapDelta(S+3,2,S), 1);
+    expect(`size ${S}: delta(-1,1)`, wrapDelta(-1,1,S), -2);
+    expect(`size ${S}: delta(-${S+1},${S+1})`, wrapDelta(-S-1,S+1,S), -2);
+    expect(`size ${S}: exactly half-way, one way`, wrapDelta(h,0,S), -h);
+    expect(`size ${S}: exactly half-way, other way`, wrapDelta(0,h,S), -h);
+  }
+  { const r = rng(2);
+    property('delta is within [-size/2, size/2)', 20000, i => {
+      const S = SIZES[i % 4], a = Math.floor((r()-0.5)*1e6), b = Math.floor((r()-0.5)*1e6), d = wrapDelta(a,b,S);
+      return (d >= -S/2 && d < S/2) ? null : `a=${a} b=${b} S=${S} d=${d}`;
+    });
+    property('b + delta lands back on a (round trip)', 20000, i => {
+      const S = SIZES[i % 4], a = Math.floor((r()-0.5)*1e6), b = Math.floor((r()-0.5)*1e6), d = wrapDelta(a,b,S);
+      return wrap(b + d, S) === wrap(a, S) ? null : `a=${a} b=${b} S=${S} d=${d}`;
+    });
+    property('delta(b,a) = -delta(a,b) (except exact half-way)', 20000, i => {
+      const S = SIZES[i % 4], a = Math.floor((r()-0.5)*1e6), b = Math.floor((r()-0.5)*1e6);
+      const d = wrapDelta(a,b,S), e = wrapDelta(b,a,S);
+      return (d === -e || Math.abs(d) === S/2) ? null : `a=${a} b=${b} S=${S} d=${d} e=${e}`;
+    }); }
+
+  group('wrapDist2');
+  expect('corner across both seams, size 288', wrapDist2(0,0,287,287,288,288), 2);
+  expect('corner across both seams, size 20480', wrapDist2(1,1,20479,20479,20480,20480), 8);
+  expect('same point', wrapDist2(10,10,10,10,288,288), 0);
+  expect('3-4-5 triangle', wrapDist2(0,0,3,4,288,288), 25);
+
+  group('cellHash');
+  expect('same input gives same hash', cellHash(1,2,3,4), cellHash(1,2,3,4));
+  for (const [s,x,z,t] of [[0,0,0,0],[-1,-1,-1,-1],[2147483647,-2147483648,2147483647,5],[1,-5,7,0]]) {
+    const h = cellHash(s,x,z,t);
+    check(`unsigned 32-bit integer for (${s},${x},${z},${t})`, Number.isInteger(h) && h >= 0 && h <= 0xffffffff, 'got ' + h);
+  }
+  check('swapping x and z changes the hash', cellHash(1,2,3,0) !== cellHash(1,3,2,0));
+  check('changing the seed changes the hash', cellHash(1,2,3,0) !== cellHash(2,2,3,0));
+  check('changing the salt changes the hash', cellHash(1,2,3,0) !== cellHash(1,2,3,1));
+  check('negative and positive cell differ', cellHash(1,-1,0,0) !== cellHash(1,1,0,0));
+  { const seen = new Set(); let ones = 0, bits = 0, lo = 1, hi = 0;
+    for (let x = -128; x < 128; x++) for (let z = -128; z < 128; z++) {
+      const h = cellHash(12345, x, z, 7); seen.add(h);
+      for (let b = 0; b < 32; b++) ones += (h >>> b) & 1;
+      bits += 32; const u = hashToUnit(h); if (u < lo) lo = u; if (u > hi) hi = u;
+    }
+    check('no collisions across a 256 x 256 block of cells', seen.size === 65536, seen.size + ' distinct of 65536');
+    check('output bits are balanced (about half are 1)', Math.abs(ones/bits - 0.5) < 0.005, (ones/bits).toFixed(4) + ' (want 0.5)');
+    check('hashToUnit stays in [0, 1) and reaches both ends', lo >= 0 && hi < 1 && lo < 0.01 && hi > 0.99, `min ${lo.toFixed(5)}, max ${hi.toFixed(5)}`); }
+  { const c = new Array(16).fill(0);
+    for (let x = 0; x < 200; x++) for (let z = 0; z < 200; z++) c[Math.floor(hashToUnit(cellHash(9,x,z,1)) * 16)]++;
+    const worst = Math.max(...c.map(k => Math.abs(k - 2500)));
+    check('values spread evenly over 16 buckets (40,000 cells)', worst < 250, 'worst bucket is off by ' + worst + ' of 2500'); }
+  { let flips = 0, trials = 0;
+    for (let x = 0; x < 500; x++) for (let b = 0; b < 16; b++) {
+      let d = cellHash(3,x,11,0) ^ cellHash(3, x ^ (1 << b), 11, 0);
+      while (d) { flips += d & 1; d >>>= 1; } trials += 32;
+    }
+    check('flipping one input bit flips about half the output bits', Math.abs(flips/trials - 0.5) < 0.03, (flips/trials).toFixed(4) + ' (want 0.5)'); }
+
+  group('cellHashWrapped (the seam)');
+  for (const [cx,cz,W,H] of [[0,0,640,640],[5,9,640,640],[3,2,6,6]]) {
+    expect(`cell (${cx},${cz}) and (${cx+W},${cz}) on a ${W}x${H} grid match`, cellHashWrapped(7,cx,cz,W,H,1), cellHashWrapped(7,cx+W,cz,W,H,1));
+    expect(`cell (${cx},${cz}) and (${cx-W},${cz+3*H}) match`, cellHashWrapped(7,cx,cz,W,H,1), cellHashWrapped(7,cx-W,cz+3*H,W,H,1));
+    expect(`cell (-1,${cz}) and (${W-1},${cz}) match`, cellHashWrapped(7,-1,cz,W,H,1), cellHashWrapped(7,W-1,cz,W,H,1));
+  }
+
+  group('walking on the loop (simulated, no screen)');
+  // step a point toward a target by the shortest wrapped route, the same rule the demo's Walk button uses
+  function walkTo(ax, az, bx, bz, S, step){
+    let n = 0;
+    while (n < 100000) {
+      const dx = wrapDelta(bx, ax, S), dz = wrapDelta(bz, az, S), d = Math.hypot(dx, dz);
+      if (d <= step) return {n, x: bx, z: bz};
+      ax = wrap(ax + dx / d * step, S); az = wrap(az + dz / d * step, S); n++;
+    }
+    return {n, x: ax, z: az};
+  }
+  for (const S of [96, 288, 20480]) {
+    let x = 5, z = 9; for (let i = 0; i < S; i++) x = wrap(x + 1, S);
+    check(`size ${S}: walk east ${S} steps of 1 and you are back at the start`, x === 5 && z === 9, `x=${x}`);
+    x = 5; z = 9; for (let i = 0; i < S; i++) { x = wrap(x - 1, S); z = wrap(z + 1, S); }
+    check(`size ${S}: walk diagonally ${S} steps and you are back at the start`, x === 5 && z === 9, `x=${x}, z=${z}`);
+    x = 5; for (let i = 0; i < 3 * S + 7; i++) x = wrap(x - 1, S);
+    check(`size ${S}: walk west 3 laps plus 7 and you are at ${wrap(5 - 7, S)}`, x === wrap(5 - 7, S), `x=${x}`);
+    const w = walkTo(2, 50, S - 2, 50, S, 1);
+    check(`size ${S}: path from x=2 to x=${S-2} goes across the seam (about 4 steps, not ${S-4})`, w.n <= 5 && w.x === S - 2, `${w.n} steps`);
+  }
+
+  group('no hidden state');
+  { const before = cellHash(42,1,2,3);
+    for (let i = 0; i < 1000; i++) cellHash(i,i,i,i);
+    expect('1000 other calls do not change the result', cellHash(42,1,2,3), before); }
+  { // look at the functions' own source, so it does not matter what else the host page injects
+    const src = [wrap, wrapDelta, wrapDist2, cellHash, cellHashWrapped, hashToUnit].map(f => f.toString().replace(/\/\/.*$/gm, '')).join('\n');
+    const bad = (src.match(/Math\.random|Date\.now|performance\.now/g) || []);
+    check('helper functions use no Math.random, Date.now or performance.now', bad.length === 0, bad.length ? 'found: ' + bad.join(', ') : 'none found'); }
+}
+
+function render(){
+  const tb = document.querySelector('#tests tbody'); tb.innerHTML = '';
+  let pass = 0, fail = 0;
+  for (const r of results) {
+    const tr = document.createElement('tr');
+    if (r.group) { tr.className = 'grp'; tr.innerHTML = `<td colspan="3">${r.group}</td>`; }
+    else {
+      r.pass ? pass++ : fail++;
+      tr.innerHTML = `<td class="${r.pass?'p':'f'}">${r.pass?'PASS':'FAIL'}</td><td>${r.name}</td><td class="mono">${r.detail}</td>`;
+    }
+    tb.appendChild(tr);
+  }
+  const b = document.getElementById('banner');
+  b.className = fail ? 'bad' : 'ok';
+  b.textContent = fail ? `${fail} FAILED, ${pass} passed` : `ALL PASSED: ${pass} checks (the random ones run thousands of cases each)`;
+  const lf = document.getElementById('failedlist');
+  const failed = results.filter(r => !r.group && !r.pass);
+  lf.innerHTML = failed.map(r => `<div><b class="f">FAIL</b> ${r.name}<br><span class="mono">${r.detail}</span></div>`).join('');
+  window.__result = {pass, fail};
+}
+
+function examples(){
+  const rows = [
+    ['wrap(-1, 288)', wrap(-1,288)], ['wrap(289, 288)', wrap(289,288)],
+    ['wrapDelta(2, 286, 288)  (2 is 4 blocks past the seam from 286)', wrapDelta(2,286,288)],
+    ['wrapDelta(286, 2, 288)', wrapDelta(286,2,288)],
+    ['wrapDelta(20479, 0, 20480)', wrapDelta(20479,0,20480)],
+    ['wrapDist2(0,0, 287,287, 288,288)', wrapDist2(0,0,287,287,288,288)],
+    ['cellHash(12345, 0, 0, 0)', cellHash(12345,0,0,0)],
+    ['cellHash(12345, 1, 0, 0)', cellHash(12345,1,0,0)],
+    ['cellHashWrapped(12345, -1, 0, 640,640, 0)', cellHashWrapped(12345,-1,0,640,640,0)],
+    ['cellHashWrapped(12345, 639, 0, 640,640, 0)  (same cell, must match)', cellHashWrapped(12345,639,0,640,640,0)],
+  ];
+  const tb = document.querySelector('#ex tbody'); tb.innerHTML = '';
+  for (const [k,v] of rows) { const tr = document.createElement('tr'); tr.innerHTML = `<td class="mono">${k}</td><td class="n mono">${v}</td>`; tb.appendChild(tr); }
+}
+
+function tryIt(){
+  const g = id => Number(document.getElementById(id).value);
+  const a = g('a'), b = g('b'), s = g('s'), seed = g('seed'), cx = g('cx'), cz = g('cz');
+  const h = cellHash(seed, cx, cz, 0);
+  document.getElementById('out').textContent =
+`wrap(a, size)        = ${wrap(a,s)}
+wrap(b, size)        = ${wrap(b,s)}
+wrapDelta(a, b, size)= ${wrapDelta(a,b,s)}   (plain a - b would be ${a-b})
+cellHash(seed,cx,cz) = ${h}
+as 0..1              = ${hashToUnit(h).toFixed(6)}`;
+}
+
+function go(){ runAll(); render(); examples(); tryIt(); }
+document.getElementById('rerun').onclick = go;
+document.querySelectorAll('input').forEach(i => i.oninput = tryIt);
+go();
+</script>
+
+<script>
+// ---------- world demo (not part of the game) ----------
+(function(){
+  const cv = document.getElementById('world'), ctx = cv.getContext('2d');
+  const cs = getComputedStyle(document.documentElement);
+  let S = 96, A, B, showPath = false, walking = false;
+  const stick = {a:{x:0,y:0}, b:{x:0,y:0}};
+  const PX = 520;
+
+  function reset(){ S = Number(document.getElementById('wsize').value); A = {x:S*0.1, z:S*0.5}; B = {x:S*0.9, z:S*0.5}; walking = false; sync(); }
+  function sync(){ document.getElementById('btnPath').classList.toggle('on', showPath); document.getElementById('btnWalk').classList.toggle('on', walking); }
+
+  function makeStick(el, s){
+    const knob = el.querySelector('.knob'); let id = null;
+    function upd(e){
+      const r = el.getBoundingClientRect(), R = r.width / 2;
+      let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R;
+      const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
+      knob.style.transform = `translate(${x * R * 0.6}px,${y * R * 0.6}px)`; s.x = x; s.y = y;
+    }
+    el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); upd(e); e.preventDefault(); });
+    el.addEventListener('pointermove', e => { if (e.pointerId === id) upd(e); });
+    const end = e => { if (e.pointerId === id) { id = null; knob.style.transform = ''; s.x = 0; s.y = 0; } };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  }
+  makeStick(document.getElementById('stickA'), stick.a);
+  makeStick(document.getElementById('stickB'), stick.b);
+
+  document.getElementById('btnPath').onclick = () => { showPath = !showPath; sync(); };
+  document.getElementById('btnWalk').onclick = () => { walking = !walking; if (walking) showPath = true; sync(); };
+  document.getElementById('btnReset').onclick = reset;
+  document.getElementById('wsize').onchange = reset;
+
+  function move(p, s, dt){
+    const speed = S * 0.25;                       // a quarter of the world per second at full tilt
+    p.x = wrap(p.x + s.x * speed * dt, S);
+    p.z = wrap(p.z + s.y * speed * dt, S);
+  }
+
+  function step(dt){
+    if (walking) {
+      const dx = wrapDelta(B.x, A.x, S), dz = wrapDelta(B.z, A.z, S), d = Math.hypot(dx, dz), st = S * 0.12 * dt;
+      if (d <= st) { A.x = B.x; A.z = B.z; walking = false; sync(); }
+      else { A.x = wrap(A.x + dx / d * st, S); A.z = wrap(A.z + dz / d * st, S); }
+    } else move(A, stick.a, dt);
+    move(B, stick.b, dt);
+  }
+
+  const k = PX / 1;                               // px per world unit is set in draw via sc
+  function draw(){
+    const sc = PX / S, dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    const line = dark ? '#444' : '#ccc', fg = dark ? '#eee' : '#222';
+    ctx.clearRect(0, 0, PX, PX);
+    ctx.fillStyle = dark ? '#222' : '#f4f4f2'; ctx.fillRect(0, 0, PX, PX);
+    // grid, 8 x 8
+    ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = 1; i < 8; i++) { ctx.moveTo(i * PX / 8, 0); ctx.lineTo(i * PX / 8, PX); ctx.moveTo(0, i * PX / 8); ctx.lineTo(PX, i * PX / 8); }
+    ctx.stroke();
+    // seam border
+    ctx.strokeStyle = '#8a4fff'; ctx.lineWidth = 3; ctx.strokeRect(1.5, 1.5, PX - 3, PX - 3);
+    ctx.fillStyle = '#8a4fff'; ctx.font = '11px system-ui';
+    ctx.fillText('x = 0 | x = ' + S + ' (same line, the seam)', 8, 14);
+
+    const A2 = {x: A.x * sc, z: A.z * sc}, B2 = {x: B.x * sc, z: B.z * sc};
+    const dx = wrapDelta(B.x, A.x, S), dz = wrapDelta(B.z, A.z, S);
+    const ex = A.x + dx, ez = A.z + dz;            // end of the shortest path, may sit outside the map
+    const crosses = ex < 0 || ex >= S || ez < 0 || ez >= S;
+
+    if (showPath) {
+      // naive straight line
+      ctx.setLineDash([6, 5]); ctx.strokeStyle = '#c4161c'; ctx.lineWidth = 2; ctx.beginPath();
+      ctx.moveTo(A2.x, A2.z); ctx.lineTo(B2.x, B2.z); ctx.stroke(); ctx.setLineDash([]);
+      // shortest path: draw the line shifted into all 9 neighbouring copies, clipped to the map,
+      // so a path leaving one edge reappears on the opposite edge
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, PX, PX); ctx.clip();
+      ctx.strokeStyle = '#1f9d55'; ctx.lineWidth = 3.5; ctx.beginPath();
+      for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+        ctx.moveTo((A.x + ox * S) * sc, (A.z + oz * S) * sc); ctx.lineTo((ex + ox * S) * sc, (ez + oz * S) * sc);
+      }
+      ctx.stroke(); ctx.restore();
+    }
+    for (const [p, col, name] of [[A2, '#2f7df6', 'A'], [B2, '#f08a1c', 'B']]) {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p.x, p.z, 10, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(name, p.x, p.z + 0.5); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+    }
+    const f = v => v.toFixed(1);
+    const plainX = B.x - A.x, plainZ = B.z - A.z;
+    document.getElementById('read').textContent =
+`world size: ${S} x ${S}      A = (${f(A.x)}, ${f(A.z)})   B = (${f(B.x)}, ${f(B.z)})
+plain subtraction (red):  dx ${f(plainX)}, dz ${f(plainZ)}  -> distance ${f(Math.hypot(plainX, plainZ))}
+wrapDelta (green):        dx ${f(dx)}, dz ${f(dz)}  -> distance ${f(Math.hypot(dx, dz))}
+shortest path crosses a seam: ${crosses ? 'YES' : 'no'}` + (walking ? '\nwalking...' : '');
+  }
+
+  let last = performance.now();
+  function frame(t){ const dt = Math.min(0.05, (t - last) / 1000); last = t; step(dt); draw(); requestAnimationFrame(frame); }
+  reset(); requestAnimationFrame(frame);
+
+  // hooks so the page can be checked without touching it
+  window.__demo = {get A(){return A}, get B(){return B}, get S(){return S}, setPath(v){showPath = v; sync();}, walk(){walking = true; showPath = true; sync();}, get walking(){return walking}, setA(x,z){A.x=x;A.z=z}, setB(x,z){B.x=x;B.z=z}};
+})();
+</script>
+</body>
+</html>
