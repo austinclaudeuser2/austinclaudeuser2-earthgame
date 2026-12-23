@@ -1136,6 +1136,11 @@ function v2GetRiverWaterLevel(x,z,seed,worldW,stepSize){
   const bed=Math.max(122,rawHere-depth);
   return(surf>bed&&surf>=128)?surf:0;
 }
+// ---------- still-water rule (step 37) ----------
+// DECISION: 'static_until_edit' — generated river water starts settled/static in storage
+// and wakes only when a neighbouring block is edited (matches Step 59 stable spawn).
+// Quantised pool-by-pool levels are avoided so riverbanks never flood or drain across slopes.
+const V2_RIVER_STILL_MODE='static_until_edit';
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

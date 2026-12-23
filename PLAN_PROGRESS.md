@@ -201,6 +201,11 @@ Last updated: 2026-12-23
   - Math scan PASSED (`74` allowed `Math.*`, `0` banned, `0` `**`).
   - `wetCells=833`, `aboveBank=0`, `seamDiffs=0`.
 
+### Step 37: Still-water rule (DONE — decision recorded)
+- Recorded `V2_RIVER_STILL_MODE = 'static_until_edit'` inside `// ==V2GEN==`: generated river water starts settled/static and wakes only when a neighbouring block is edited (aligning with Step 59 stable spawn).
+- Note: the multi-hundred-tick awake river simulation test requires river blocks and is scheduled for Step 49.
+
+
 
 
 
