@@ -1673,13 +1673,23 @@ function caveAir(x,y,z){if(y<0||y>=H||(!WRAP_OPEN&&(x<0||x>=W||z<0||z>=W)))retur
 const _bmVis=new Uint32Array(6*1024),_bmSlice=new Uint32Array(1024),_bmGrid=new Uint8Array(SVOL),_bmRow=new Uint32Array(32);
 const _bmMaxQ=65536,_cutMaxQ=16384;
 const _qF=new Uint8Array(_bmMaxQ),_qX=new Uint8Array(_bmMaxQ),_qY=new Uint8Array(_bmMaxQ),_qZ=new Uint8Array(_bmMaxQ),
-  _qW=new Uint8Array(_bmMaxQ),_qH=new Uint8Array(_bmMaxQ),_qT=new Uint8Array(_bmMaxQ),_qDirOff=new Int32Array(7);
+  _qW=new Uint8Array(_bmMaxQ),_qH=new Uint8Array(_bmMaxQ),_qT=new Uint8Array(_bmMaxQ),_qL=new Uint8Array(_bmMaxQ),_qDirOff=new Int32Array(7);
 const _cF=new Uint8Array(_cutMaxQ),_cX=new Uint8Array(_cutMaxQ),_cY=new Uint8Array(_cutMaxQ),_cZ=new Uint8Array(_cutMaxQ),
-  _cW=new Uint8Array(_cutMaxQ),_cH=new Uint8Array(_cutMaxQ),_cT=new Uint8Array(_cutMaxQ);
+  _cW=new Uint8Array(_cutMaxQ),_cH=new Uint8Array(_cutMaxQ),_cT=new Uint8Array(_cutMaxQ),_cL=new Uint8Array(_cutMaxQ);
 const _olF=new Uint8Array(_cutMaxQ),_olX=new Uint8Array(_cutMaxQ),_olY=new Uint8Array(_cutMaxQ),_olZ=new Uint8Array(_cutMaxQ),
   _olW=new Uint8Array(_cutMaxQ),_olH=new Uint8Array(_cutMaxQ);
 const _bmOpq=new Uint32Array(1024);
-let _qN=0,_cN=0,_olN=0;
+let _qN=0,_cN=0,_olN=0,USE_LIGHT_KEY=true;
+const _fDX=[1,-1,0,0,0,0],_fDY=[0,0,1,-1,0,0],_fDZ=[0,0,0,0,1,-1];
+function sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,f){
+  const nx=lx+_fDX[f],ny=ly+_fDY[f],nz=lz+_fDZ[f];
+  if(nx>=0&&nx<SS&&ny>=0&&ny<SS&&nz>=0&&nz<SS){
+    const loc=(nx<<SB2)|(nz<<SB)|ny;
+    return((getSkyK(sec,loc)&15)<<4)|(getBlkK(sec,loc)&15);
+  }
+  const wx=x0+nx,wy=y0+ny,wz=z0+nz;
+  return((getSky(wx,wy,wz)&15)<<4)|(getBlkLight(wx,wy,wz)&15);
+}
 
 function _secHasCutout(s){
   if(s.kind===0)return false;
@@ -1769,12 +1779,12 @@ function bitmaskMeshFaces(sec,cave){
             const ly=31-Math.clz32(mm&-mm);mm&=mm-1;
             const b=1<<ly,tl=TILE[_bmGrid[(col<<SB)|ly]*6];
             // Cut-out pass (<=48 blocks): cull only against opaque neighbours
-            if(!(oxp&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=0;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;}
-            if(!(oxm&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=1;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;}
-            if(!(oyp&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=2;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;}
-            if(!(oym&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=3;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;}
-            if(!(ozp&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=4;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;}
-            if(!(ozm&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=5;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;}
+            if(!(oxp&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=0;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;_cL[q]=USE_LIGHT_KEY?sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,0):0xF0;}
+            if(!(oxm&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=1;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;_cL[q]=USE_LIGHT_KEY?sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,1):0xF0;}
+            if(!(oyp&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=2;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;_cL[q]=USE_LIGHT_KEY?sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,2):0xF0;}
+            if(!(oym&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=3;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;_cL[q]=USE_LIGHT_KEY?sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,3):0xF0;}
+            if(!(ozp&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=4;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;_cL[q]=USE_LIGHT_KEY?sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,4):0xF0;}
+            if(!(ozm&b)&&_cN<_cutMaxQ){const q=_cN++;_cF[q]=5;_cX[q]=lx;_cY[q]=ly;_cZ[q]=lz;_cW[q]=1;_cH[q]=1;_cT[q]=tl;_cL[q]=USE_LIGHT_KEY?sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,5):0xF0;}
             // Distant opaque leaves (>48 blocks): interior leaf faces culled, average leaf tile 19
             if(!(mxp&b)&&_olN<_cutMaxQ){const q=_olN++;_olF[q]=0;_olX[q]=lx;_olY[q]=ly;_olZ[q]=lz;_olW[q]=1;_olH[q]=1;}
             if(!(mxm&b)&&_olN<_cutMaxQ){const q=_olN++;_olF[q]=1;_olX[q]=lx;_olY[q]=ly;_olZ[q]=lz;_olW[q]=1;_olH[q]=1;}
@@ -1810,6 +1820,7 @@ function bitmaskMeshFaces(sec,cave){
   }
 
   // Greedy merge faces for each of the 6 directions, recording per-direction offsets in _qDirOff[0..6]
+  const _gKey=(loc,lx,ly,lz,f)=>{const tl=TILE[_bmGrid[loc]*6+f];return USE_LIGHT_KEY?(tl|(sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,f)<<8)):(tl|0xF000);};
   // f=0 (+x), f=1 (-x): slice=lx, row=lz, bit=ly
   for(let f=0;f<2;f++){
     _qDirOff[f]=_qN;
@@ -1822,18 +1833,18 @@ function bitmaskMeshFaces(sec,cave){
       for(let lz=0;lz<SS;lz++){
         while(_bmRow[lz]){
           const ly=31-Math.clz32(_bmRow[lz]&-_bmRow[lz]);
-          const key=TILE[_bmGrid[baseX|(lz<<SB)|ly]*6+f];
-          let w=1;while(ly+w<yLim&&((_bmRow[lz]>>>(ly+w))&1)&&TILE[_bmGrid[baseX|(lz<<SB)|(ly+w)]*6+f]===key)w++;
+          const key=_gKey(baseX|(lz<<SB)|ly,lx,ly,lz,f);
+          let w=1;while(ly+w<yLim&&((_bmRow[lz]>>>(ly+w))&1)&&_gKey(baseX|(lz<<SB)|(ly+w),lx,ly+w,lz,f)===key)w++;
           const sm=(w===32?0xFFFFFFFF:(((1<<w)-1)<<ly))|0;
           let h=1;
           while(lz+h<SS){
             if((_bmRow[lz+h]&sm)!==sm)break;
             let ok=true;const bz=baseX|((lz+h)<<SB);
-            for(let k=0;k<w;k++)if(TILE[_bmGrid[bz|(ly+k)]*6+f]!==key){ok=false;break;}
+            for(let k=0;k<w;k++)if(_gKey(bz|(ly+k),lx,ly+k,lz+h,f)!==key){ok=false;break;}
             if(!ok)break;h++;
           }
           const clr=~sm;for(let dr=0;dr<h;dr++)_bmRow[lz+dr]&=clr;
-          if(_qN<_bmMaxQ){const q=_qN++;_qF[q]=f;_qX[q]=lx;_qY[q]=ly;_qZ[q]=lz;_qW[q]=w;_qH[q]=h;_qT[q]=key;}
+          if(_qN<_bmMaxQ){const q=_qN++;_qF[q]=f;_qX[q]=lx;_qY[q]=ly;_qZ[q]=lz;_qW[q]=w;_qH[q]=h;_qT[q]=key&255;_qL[q]=key>>>8;}
         }
       }
     }
@@ -1857,18 +1868,18 @@ function bitmaskMeshFaces(sec,cave){
       for(let lz=0;lz<SS;lz++){
         while(_bmRow[lz]){
           const lx=31-Math.clz32(_bmRow[lz]&-_bmRow[lz]);
-          const key=TILE[_bmGrid[(lx<<SB2)|(lz<<SB)|ly]*6+f];
-          let w=1;while(lx+w<SS&&((_bmRow[lz]>>>(lx+w))&1)&&TILE[_bmGrid[((lx+w)<<SB2)|(lz<<SB)|ly]*6+f]===key)w++;
+          const key=_gKey((lx<<SB2)|(lz<<SB)|ly,lx,ly,lz,f);
+          let w=1;while(lx+w<SS&&((_bmRow[lz]>>>(lx+w))&1)&&_gKey(((lx+w)<<SB2)|(lz<<SB)|ly,lx+w,ly,lz,f)===key)w++;
           const sm=(w===32?0xFFFFFFFF:(((1<<w)-1)<<lx))|0;
           let h=1;
           while(lz+h<SS){
             if((_bmRow[lz+h]&sm)!==sm)break;
             let ok=true;const zSh=((lz+h)<<SB)|ly;
-            for(let k=0;k<w;k++)if(TILE[_bmGrid[((lx+k)<<SB2)|zSh]*6+f]!==key){ok=false;break;}
+            for(let k=0;k<w;k++)if(_gKey(((lx+k)<<SB2)|zSh,lx+k,ly,lz+h,f)!==key){ok=false;break;}
             if(!ok)break;h++;
           }
           const clr=~sm;for(let dr=0;dr<h;dr++)_bmRow[lz+dr]&=clr;
-          if(_qN<_bmMaxQ){const q=_qN++;_qF[q]=f;_qX[q]=lx;_qY[q]=ly;_qZ[q]=lz;_qW[q]=w;_qH[q]=h;_qT[q]=key;}
+          if(_qN<_bmMaxQ){const q=_qN++;_qF[q]=f;_qX[q]=lx;_qY[q]=ly;_qZ[q]=lz;_qW[q]=w;_qH[q]=h;_qT[q]=key&255;_qL[q]=key>>>8;}
         }
       }
     }
@@ -1885,18 +1896,18 @@ function bitmaskMeshFaces(sec,cave){
       for(let lx=0;lx<SS;lx++){
         while(_bmRow[lx]){
           const ly=31-Math.clz32(_bmRow[lx]&-_bmRow[lx]);
-          const key=TILE[_bmGrid[(lx<<SB2)|zSh|ly]*6+f];
-          let w=1;while(ly+w<yLim&&((_bmRow[lx]>>>(ly+w))&1)&&TILE[_bmGrid[(lx<<SB2)|zSh|(ly+w)]*6+f]===key)w++;
+          const key=_gKey((lx<<SB2)|zSh|ly,lx,ly,lz,f);
+          let w=1;while(ly+w<yLim&&((_bmRow[lx]>>>(ly+w))&1)&&_gKey((lx<<SB2)|zSh|(ly+w),lx,ly+w,lz,f)===key)w++;
           const sm=(w===32?0xFFFFFFFF:(((1<<w)-1)<<ly))|0;
           let h=1;
           while(lx+h<SS){
             if((_bmRow[lx+h]&sm)!==sm)break;
             let ok=true;const bx=((lx+h)<<SB2)|zSh;
-            for(let k=0;k<w;k++)if(TILE[_bmGrid[bx|(ly+k)]*6+f]!==key){ok=false;break;}
+            for(let k=0;k<w;k++)if(_gKey(bx|(ly+k),lx+h,ly+k,lz,f)!==key){ok=false;break;}
             if(!ok)break;h++;
           }
           const clr=~sm;for(let dr=0;dr<h;dr++)_bmRow[lx+dr]&=clr;
-          if(_qN<_bmMaxQ){const q=_qN++;_qF[q]=f;_qX[q]=lx;_qY[q]=ly;_qZ[q]=lz;_qW[q]=w;_qH[q]=h;_qT[q]=key;}
+          if(_qN<_bmMaxQ){const q=_qN++;_qF[q]=f;_qX[q]=lx;_qY[q]=ly;_qZ[q]=lz;_qW[q]=w;_qH[q]=h;_qT[q]=key&255;_qL[q]=key>>>8;}
         }
       }
     }
@@ -1927,6 +1938,58 @@ function getSecOffTex(){
   }
   return _secOffTex;
 }
+// ---------- sun clock & shared lighting uniform block (step 25) ----------
+// One clock drives sun direction and all sky/sun/moon/fog colours in a single shared uniform block (zero mesh rebuilds / uploads).
+// Frozen at midday (0.5) until step 97. Sun visibility stays 1.0 until step 26 (near shadows).
+const SUN_CLOCK={
+  time:0.5,
+  frozen:true,
+  sunDir:new THREE.Vector3(0.42,0.88,0.22).normalize(),
+  sunColor:new THREE.Color(1.0,0.97,0.90),
+  skyColor:new THREE.Color(0.36,0.48,0.68),
+  moonColor:new THREE.Color(0.05,0.08,0.16),
+  blkColor:new THREE.Color(1.0,0.72,0.36),
+  fogColor:new THREE.Color(0x87ceeb),
+  sunVis:1.0,
+  meshRebuilds:0,
+  slabUploads:0
+};
+const SUN_UNIFORMS={
+  uSunDir:{value:SUN_CLOCK.sunDir},
+  uSunColor:{value:SUN_CLOCK.sunColor},
+  uSkyColor:{value:SUN_CLOCK.skyColor},
+  uMoonColor:{value:SUN_CLOCK.moonColor},
+  uBlkColor:{value:SUN_CLOCK.blkColor},
+  uFogColor:{value:SUN_CLOCK.fogColor},
+  uSunVis:{value:SUN_CLOCK.sunVis}
+};
+function setTimeOfDay(t){
+  t=((t%1)+1)%1;
+  SUN_CLOCK.time=t;
+  // Angle: 0.25 = sunrise, 0.5 = midday, 0.75 = sunset, 0.0/1.0 = midnight
+  const ang=(t-0.25)*Math.PI*2;
+  SUN_CLOCK.sunDir.set(Math.cos(ang)*0.86,Math.sin(ang),0.28).normalize();
+  const elev=Math.max(0,SUN_CLOCK.sunDir.y);
+  const day=Math.max(0,Math.min(1,(SUN_CLOCK.sunDir.y+0.12)/0.38));
+  const dusk=Math.max(0,1-Math.abs(SUN_CLOCK.sunDir.y-0.06)/0.26)*(SUN_CLOCK.sunDir.y>-0.18?1:0);
+  // Linear sun, sky ambient, moon, and sRGB fog/sky colours
+  SUN_CLOCK.sunColor.setRGB(
+    (0.0+1.0*Math.pow(elev,0.35)+0.45*dusk)*day,
+    (0.0+0.96*Math.pow(elev,0.5)+0.16*dusk)*day,
+    (0.0+0.88*Math.pow(elev,0.85))*day
+  );
+  SUN_CLOCK.skyColor.setRGB(0.04+0.32*day+0.12*dusk,0.06+0.42*day+0.04*dusk,0.14+0.54*day);
+  SUN_CLOCK.moonColor.setRGB(0.05,0.08,0.16);
+  const nr=0.05,ng=0.07,nb=0.14;
+  const dr=0.53,dg=0.81,db=0.92;
+  const wr=0.95,wg=0.56,wb=0.34;
+  const fr=nr+(dr-nr)*day,fg=ng+(dg-ng)*day,fb=nb+(db-nb)*day;
+  SUN_CLOCK.fogColor.setRGB(fr+(wr-fr)*dusk*0.6,fg+(wg-fg)*dusk*0.6,fb+(wb-fb)*dusk*0.6);
+  if(typeof window!=='undefined')window.SUN_CLOCK=SUN_CLOCK;
+  return SUN_CLOCK;
+}
+setTimeOfDay(SUN_CLOCK.time);
+
 function makePackedSolidMaterial(tex,instanced,useSlab){
   return new THREE.ShaderMaterial({
     glslVersion:THREE.GLSL3,
@@ -1935,9 +1998,15 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
       uSecOff:{value:getSecOffTex()},
       uSecW:{value:Math.max(1,NSEC)},
       uCamY:{value:70.0},
-      uFogColor:{value:new THREE.Color(0x87ceeb)},
       uFogNear:{value:50},
-      uFogFar:{value:130}
+      uFogFar:{value:130},
+      uSunDir:SUN_UNIFORMS.uSunDir,
+      uSunColor:SUN_UNIFORMS.uSunColor,
+      uSkyColor:SUN_UNIFORMS.uSkyColor,
+      uMoonColor:SUN_UNIFORMS.uMoonColor,
+      uBlkColor:SUN_UNIFORMS.uBlkColor,
+      uFogColor:SUN_UNIFORMS.uFogColor,
+      uSunVis:SUN_UNIFORMS.uSunVis
     },
     vertexShader:`
       ${instanced?'':'attribute float aCorner;'}
@@ -1951,14 +2020,17 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
       uniform float uFogFar;
       out vec2 vLocalUV;
       out float vTile;
-      out float vShade;
+      out vec3 vNorm;
+      out float vSky;
+      out float vBlk;
+      out float vAO;
       out float vFog;
       out float vFade;
       out float vDist;
       void main(){
         ${useSlab?`
         vec4 sInfo=texelFetch(uSecOff,ivec2(int(aSec),0),0);
-        if(sInfo.w<0.0){gl_Position=vec4(2.0,2.0,2.0,1.0);vFade=0.0;vLocalUV=vec2(0.0);vTile=0.0;vShade=1.0;vFog=0.0;return;}
+        if(sInfo.w<0.0){gl_Position=vec4(2.0,2.0,2.0,1.0);vFade=0.0;vLocalUV=vec2(0.0);vTile=0.0;vNorm=vec3(0.0,1.0,0.0);vSky=0.0;vBlk=0.0;vAO=1.0;vFog=0.0;vDist=0.0;return;}
         vFade=sInfo.w;
         vec3 secOff=sInfo.xyz;
         `:`
@@ -1976,20 +2048,24 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
         if((f<0.5&&secOff.x>=0.0)||(f>0.5&&f<1.5&&secOff.x+32.0<=0.0)||
            (f>1.5&&f<2.5&&secOff.y>=uCamY)||(f>2.5&&f<3.5&&secOff.y+32.0<=uCamY)||
            (f>3.5&&f<4.5&&secOff.z>=0.0)||(f>4.5&&secOff.z+32.0<=0.0)){
-          gl_Position=vec4(2.0,2.0,2.0,1.0);vFade=0.0;vLocalUV=vec2(0.0);vTile=0.0;vShade=1.0;vFog=0.0;return;
+          gl_Position=vec4(2.0,2.0,2.0,1.0);vFade=0.0;vLocalUV=vec2(0.0);vTile=0.0;vNorm=vec3(0.0,1.0,0.0);vSky=0.0;vBlk=0.0;vAO=1.0;vFog=0.0;vDist=0.0;return;
         }
         `:''}
         float w=floor(fw/8.0)+1.0;
         float h=aP1.y+1.0;
         vTile=aP1.x;
-        // aP1.z reserves 8 bits for light (4 sky, 4 block) for step 25; aP1.w holds directional/AO shade
+        // Unpack sky light (high nibble) and block light (low nibble) from aP1.z (step 25)
+        float lb=aP1.z;
+        vSky=floor(lb/16.0)/15.0;
+        vBlk=mod(lb,16.0)/15.0;
+        vAO=max(0.25,aP1.w/255.0);
         vec3 p;
-        if(f<0.5){p=vec3(qx+1.0,qy+v*w,qz+(1.0-u)*h);vLocalUV=vec2(u*h,v*w);vShade=0.8;}
-        else if(f<1.5){p=vec3(qx,qy+v*w,qz+u*h);vLocalUV=vec2(u*h,v*w);vShade=0.8;}
-        else if(f<2.5){p=vec3(qx+u*w,qy+1.0,qz+(1.0-v)*h);vLocalUV=vec2(u*w,v*h);vShade=1.0;}
-        else if(f<3.5){p=vec3(qx+u*w,qy,qz+v*h);vLocalUV=vec2(u*w,v*h);vShade=0.5;}
-        else if(f<4.5){p=vec3(qx+u*h,qy+v*w,qz+1.0);vLocalUV=vec2(u*h,v*w);vShade=0.7;}
-        else{p=vec3(qx+(1.0-u)*h,qy+v*w,qz);vLocalUV=vec2(u*h,v*w);vShade=0.7;}
+        if(f<0.5){p=vec3(qx+1.0,qy+v*w,qz+(1.0-u)*h);vLocalUV=vec2(u*h,v*w);vNorm=vec3(1.0,0.0,0.0);}
+        else if(f<1.5){p=vec3(qx,qy+v*w,qz+u*h);vLocalUV=vec2(u*h,v*w);vNorm=vec3(-1.0,0.0,0.0);}
+        else if(f<2.5){p=vec3(qx+u*w,qy+1.0,qz+(1.0-v)*h);vLocalUV=vec2(u*w,v*h);vNorm=vec3(0.0,1.0,0.0);}
+        else if(f<3.5){p=vec3(qx+u*w,qy,qz+v*h);vLocalUV=vec2(u*w,v*h);vNorm=vec3(0.0,-1.0,0.0);}
+        else if(f<4.5){p=vec3(qx+u*h,qy+v*w,qz+1.0);vLocalUV=vec2(u*h,v*w);vNorm=vec3(0.0,0.0,1.0);}
+        else{p=vec3(qx+(1.0-u)*h,qy+v*w,qz);vLocalUV=vec2(u*h,v*w);vNorm=vec3(0.0,0.0,-1.0);}
         vec4 mv=modelViewMatrix*vec4(p+secOff,1.0);
         vFog=clamp((-mv.z-uFogNear)/max(0.001,uFogFar-uFogNear),0.0,1.0);
         vDist=-mv.z;
@@ -1999,10 +2075,19 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
     fragmentShader:`
       precision highp sampler2DArray;
       uniform sampler2DArray uTex;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uSkyColor;
+      uniform vec3 uMoonColor;
+      uniform vec3 uBlkColor;
       uniform vec3 uFogColor;
+      uniform float uSunVis;
       in vec2 vLocalUV;
       in float vTile;
-      in float vShade;
+      in vec3 vNorm;
+      in float vSky;
+      in float vBlk;
+      in float vAO;
       in float vFog;
       in float vFade;
       in float vDist;
@@ -2018,7 +2103,15 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
         // Hardware REPEAT wrapping on TEXTURE_2D_ARRAY keeps derivatives continuous and prevents tile-border bleeding or shimmer (step 24)
         vec4 c=texture(uTex,vec3(vLocalUV.x,1.0-vLocalUV.y,tl));
         if(c.a<0.5)discard;
-        vec3 col=mix(c.rgb*vShade,uFogColor,vFog);
+        // Linear-space lighting (step 25): albedo * (sun * N·L * sunVis * sky + sky * skyLight/15 + blk) with AO on ambient only
+        vec3 albedo=pow(max(c.rgb,0.0),vec3(2.2));
+        float ndl=max(dot(vNorm,uSunDir),0.0);
+        vec3 direct=uSunColor*ndl*uSunVis*vSky;
+        float night=1.0-clamp(uSunDir.y*3.0,0.0,1.0);
+        vec3 ambient=(uSkyColor*vSky+uMoonColor*night*vSky+uBlkColor*vBlk)*vAO;
+        vec3 lit=albedo*(direct+ambient+vec3(0.004));
+        vec3 srgb=pow(max(lit,0.0),vec3(1.0/2.2));
+        vec3 col=mix(srgb,uFogColor,vFog);
         fragColor=vec4(col,c.a);
       }
     `
@@ -2098,7 +2191,7 @@ function writeSectionToSlab(sec,nq){
   for(let i=0;i<nq;i++){
     const o=(off+i)*4;
     p0[o]=_qX[i];p0[o+1]=_qY[i];p0[o+2]=_qZ[i];p0[o+3]=_qF[i]|((_qW[i]-1)<<3);
-    p1[o]=_qT[i];p1[o+1]=_qH[i]-1;p1[o+2]=0xF0;p1[o+3]=255;
+    p1[o]=_qT[i];p1[o+1]=_qH[i]-1;p1[o+2]=_qL[i];p1[o+3]=255;
     sc[off+i]=sec;
   }
   if(cap>nq){p0.fill(0,(off+nq)*4,(off+cap)*4);}
@@ -2124,6 +2217,7 @@ function flushSlabUploads(capQuads){
       sb.aP0.updateRange.offset=a*4;sb.aP0.updateRange.count=len*4;sb.aP0.needsUpdate=true;
       sb.aP1.updateRange.offset=a*4;sb.aP1.updateRange.count=len*4;sb.aP1.needsUpdate=true;
       sb.aSec.updateRange.offset=a;sb.aSec.updateRange.count=len;sb.aSec.needsUpdate=true;
+      SUN_CLOCK.slabUploads++;
     }
   }
 }
@@ -2132,7 +2226,7 @@ function _packQuadsInstanced(nq){
   for(let i=0;i<nq;i++){
     const o=i*4;
     p0[o]=_qX[i];p0[o+1]=_qY[i];p0[o+2]=_qZ[i];p0[o+3]=_qF[i]|((_qW[i]-1)<<3);
-    p1[o]=_qT[i];p1[o+1]=_qH[i]-1;p1[o+2]=0xF0;p1[o+3]=255;
+    p1[o]=_qT[i];p1[o+1]=_qH[i]-1;p1[o+2]=_qL[i];p1[o+3]=255;
   }
   const g=new THREE.InstancedBufferGeometry();
   g.setIndex(_quadIdx);
@@ -2151,7 +2245,7 @@ function writeCut(sec){
   const p0=new Uint8Array(_cN*4),p1=new Uint8Array(_cN*4);
   for(let i=0;i<_cN;i++){const o=i*4;
     p0[o]=_cX[i];p0[o+1]=_cY[i];p0[o+2]=_cZ[i];p0[o+3]=_cF[i];
-    p1[o]=_cT[i];p1[o+1]=0;p1[o+2]=0xF0;p1[o+3]=255;}
+    p1[o]=_cT[i];p1[o+1]=0;p1[o+2]=_cL[i];p1[o+3]=255;}
   const g=new THREE.InstancedBufferGeometry();
   g.setIndex(_quadIdx);g.setAttribute('position',new THREE.BufferAttribute(_quadPos,3));
   g.setAttribute('aP0',new THREE.InstancedBufferAttribute(p0,4));g.setAttribute('aP1',new THREE.InstancedBufferAttribute(p1,4));
@@ -2159,7 +2253,7 @@ function writeCut(sec){
   const m=new THREE.Mesh(g,MAT.solid);m.frustumCulled=false;m.visible=!caveMode;chunkOffset(sec,m);
   worldGroup.add(m);CUT[sec]=m;
 }
-function meshSolidSection(k){const nq=bitmaskMeshFaces(k,false);writeSectionToSlab(k,nq);writeCut(k);}
+function meshSolidSection(k){SUN_CLOCK.meshRebuilds++;const nq=bitmaskMeshFaces(k,false);writeSectionToSlab(k,nq);writeCut(k);}
 function buildSolid(sec,cave){
   const nq=bitmaskMeshFaces(sec,cave);
   if(!nq)return null;
@@ -2175,7 +2269,7 @@ function buildSolidSharedIdx(sec,cave){
     for(let k=0;k<4;k++){
       const o=(i*4+k)*4;
       p0[o]=a;p0[o+1]=b;p0[o+2]=c;p0[o+3]=d;
-      p1[o]=e;p1[o+1]=f;p1[o+2]=0xF0;p1[o+3]=255;
+      p1[o]=e;p1[o+1]=f;p1[o+2]=_qL[i];p1[o+3]=255;
       cn[i*4+k]=k;
     }
   }
@@ -2431,7 +2525,7 @@ function update(dt){
   if((breakHeld||keys.KeyF)&&brkCd<=0){if(tgt)breakAt(tgt.x,tgt.y,tgt.z);brkCd=.22;}
   // sky / cave darkness
   const f=Math.max(0,Math.min(1,(hh-ey-2)/6));
-  scene.background.copy(SKY).lerp(DARK,f);scene.fog.color.copy(scene.background);
+  scene.background.copy(SUN_CLOCK.fogColor).lerp(DARK,f);scene.fog.color.copy(scene.background);
   scene.fog.near=50-f*42;scene.fog.far=130-f*85;
   const fh=fluidAt(pos.x,ey,pos.z);
   if(fh){const c=fh===WATER?WATC:OILC;scene.background.copy(c);scene.fog.color.copy(c);scene.fog.near=fh===17?1:.3;scene.fog.far=fh===17?30:6;}
@@ -2708,6 +2802,7 @@ function dbgSample(now){   // once every ~500 ms: per-second chunk rate, memory 
       'js ms  upd '+(o.frames?o.sUpd/o.frames:0).toFixed(1)+' sim '+(o.frames?o.sSim/o.frames:0).toFixed(1)+' mesh '+(o.frames?o.sMesh/o.frames:0).toFixed(1)+' draw '+(o.frames?o.sDraw/o.frames:0).toFixed(1)+'\n'+
       'draw calls '+calls+'  tris '+tris+'  slabs '+SLABS.length+' (vis '+(o.drawnSecs||0)+'/'+(o.culledSecs||0)+' culled)\n'+
       'sections '+NSEC+'  meshes '+nm+'  queued '+o.queueNow+(o.editLatN?'  edit '+o.editLatLast.toFixed(2)+'ms':'')+'\n'+
+      'sun '+SUN_CLOCK.time.toFixed(2)+'  rebuilds '+SUN_CLOCK.meshRebuilds+'  uploads '+SUN_CLOCK.slabUploads+'\n'+
       'builds/s '+(o.rNow||0).toFixed(0)+'  avg '+(o.rN?o.rSum/o.rN:0).toFixed(1)+'  min '+(o.rN?o.rMin:0).toFixed(0)+'  max '+(o.rN?o.rMax:0).toFixed(0)+'\n'+
       'est MB  world '+MB(world)+' ('+KB(st.perColB)+' KB/col vs '+KB(st.plainPerColB)+', lgt '+KB(st.lightB/NSXZ)+')  gpu '+MB(geo)+(o.heap?'  heap '+MB(o.heap):'')+'\n'+
       'sec k0:'+st.k0+' k1:'+st.k1+' pal:'+st.k2+' u8:'+st.k3+' lv:'+st.lvArr+'\n'+
@@ -2739,6 +2834,7 @@ function dbgReport(){
    'ms per build '+(builds?(fm/builds).toFixed(3):'n/a')+' (total '+fm.toFixed(0)+' ms)',
    'queue length average '+(o.qSum/o.frames).toFixed(2)+', max '+o.qMax+', now '+o.queueNow,
    'sections '+NSEC+', meshes live '+o.meshN+(o.editLatN?', edit-to-visible avg '+(o.editLatSum/o.editLatN).toFixed(2)+' ms (max '+o.editLatMax.toFixed(2)+' ms)':'')+' (no streaming yet: the whole map is built at start, so builds/s only reflects edits and liquid or gravel changes)',
+   'sun clock: time '+SUN_CLOCK.time.toFixed(3)+', dir ('+SUN_CLOCK.sunDir.x.toFixed(2)+','+SUN_CLOCK.sunDir.y.toFixed(2)+','+SUN_CLOCK.sunDir.z.toFixed(2)+'), meshRebuilds '+SUN_CLOCK.meshRebuilds+', slabUploads '+SUN_CLOCK.slabUploads,
    '',
    'DRAW',
    'draw calls average '+(o.cN?o.callsSum/o.cN:0).toFixed(0)+', max '+o.callsMax+'; triangles average '+(o.cN?o.trisSum/o.cN:0).toFixed(0)+', max '+o.trisMax,

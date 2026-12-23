@@ -100,3 +100,15 @@ Last updated: 2026-12-23
   - `Layers: 20`, `Mip count: 6` (`32x32` `81,920 B`, `16x16` `20,480 B`, `8x8` `5,120 B`, `4x4` `1,280 B`, `2x2` `320 B`, `1x1` `80 B`).
   - Leaf (tile 7) alpha coverage per mip: `0.848, 0.848, 0.969, 1, 1, 1`.
   - `TILE_AVG_COLOR[7]` = `[33, 108, 29]` matches opaque `TILE_AVG_COLOR[19]` = `[33, 108, 29]` (max RGB diff: `0`).
+
+### Step 25: Sun and time of day (DONE)
+- Added one shared `SUN_CLOCK` / `SUN_UNIFORMS` block (`uSunDir`, `uSunColor`, `uSkyColor`, `uMoonColor`, `uBlkColor`, `uFogColor`, `uSunVis`) referenced by `MAT.solid`, `MAT.solidSlab`, and `MAT.solidShared`, plus `setTimeOfDay(t)` frozen at midday (`0.5`) until Step 97 and `sunVis = 1.0` until Step 26.
+- Updated `render()` to drive sky/fog from `SUN_CLOCK.fogColor` while preserving cave and underwater/oil fog overrides.
+- Switched `makePackedSolidMaterial()` to linear-space lighting: `albedo * (sunColor * N·L * sunVis * sky + (skyColor * sky + moonColor * night * sky + blkColor * blk) * AO)`, unpacking sky light (high nibble) and block light (low nibble) from `aP1.z`.
+- Sampled face light from the air cell in front of each face (`sampleFaceLight()`, wrapped across section/world seams) into `_qL`/`_cL`, added it to the greedy-merge key (`USE_LIGHT_KEY = true`), and packed it into `aP1.z` in `writeSectionToSlab()`, `_packQuadsInstanced()`, `writeCut()`, and `buildSolidSharedIdx()`.
+- Added `sun` time, `rebuilds`, and `uploads` counters to the `DBG` HUD and `dbgReport()`.
+- **Verification Results (Node, seed 42, 288x80x288 / 243 sections)**:
+  - Syntax check: passed (`166,766 chars`).
+  - Greedy-merge key comparison: `335,303` quads without light (`306 ms`) vs `367,968` quads with light (`310 ms`) — `+9.74%` quad overhead, keeping greedy merging.
+  - Light distribution: `258,721` dark cave/underground quads (`sky = 0`), `29,631` full-daylight quads (`sky = 15`).
+  - Clock sweep (`t = 0, 0.25, 0.5, 0.75`): `sunDir.y` moves `-0.963 -> 0 -> 0.963 -> 0`, `sunColor.r` `0 -> 0.11 -> 0.99 -> 0.11`, `fogColor.b` `0.14 -> 0.36 -> 0.92 -> 0.36`, with `meshRebuilds: 0` and `slabUploads: 0`.
