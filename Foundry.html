@@ -872,6 +872,94 @@ function v2Ridged2(seed,x,z,worldW,basePeriod,octaves,salt){
   }
   return norm>0?Math.trunc((sum*FP_ONE)/norm)|0:0;
 }
+// ---------- terrain shape model (step 31, pure block-free, i32 Q16) ----------
+// Fixed integer knot tables [input Q16, output Q16]. Only + - * / and fixed loops.
+const V2_CONT_SPLINE=[
+  [-65536, 78*FP_ONE],  // deep ocean floor
+  [-22938, 108*FP_ONE], // shallow ocean
+  [-3277,  127*FP_ONE], // coast
+  [4915,   135*FP_ONE], // coastal plain
+  [22938,  148*FP_ONE], // inland lowland
+  [45875,  176*FP_ONE], // highland plateau
+  [65536,  218*FP_ONE]  // continental interior massif
+];
+const V2_EROS_SPLINE=[
+  [-65536, 52*FP_ONE],  // rugged mountains (high amplitude)
+  [-26214, 34*FP_ONE],  // jagged hills
+  [0,      18*FP_ONE],  // rolling hills
+  [26214,  8*FP_ONE],   // broad plains
+  [65536,  3*FP_ONE]    // flat eroded basin
+];
+const V2_PV_SPLINE=[
+  [0,      -14*FP_ONE], // valley trough
+  [16384,  -4*FP_ONE],  // gentle swale
+  [32768,  8*FP_ONE],   // mid slope
+  [49152,  32*FP_ONE],  // ridge flank
+  [65536,  64*FP_ONE]   // sharp peak
+];
+function v2Spline(val,knots){
+  const n=knots.length;
+  if(val<=knots[0][0])return knots[0][1];
+  if(val>=knots[n-1][0])return knots[n-1][1];
+  for(let i=0;i<n-1;i++){
+    const x0=knots[i][0],x1=knots[i+1][0];
+    if(val>=x0&&val<=x1){
+      const span=x1-x0;
+      const t=span>0?Math.trunc(((val-x0)*FP_ONE)/span)|0:0;
+      return fpLerp(knots[i][1],knots[i+1][1],fpFade(t));
+    }
+  }
+  return knots[n-1][1];
+}
+function v2OctavesForStep(baseOct,stepSize){
+  // Trick (1): octave fade — drop octaves finer than stepSize (never below 1)
+  let s=Math.max(1,stepSize|0),o=baseOct|0;
+  while(s>1&&o>1){s>>=1;o--;}
+  return o;
+}
+function v2ShapeBasePeriod(worldW){
+  // Scale largest wavelength with worldW while staying an exact integer divisor of worldW
+  return worldW<=640?2:Math.max(4,Math.trunc(worldW/1280));
+}
+function v2DomainWarp(seed,x,z,worldW,stepSize){
+  const p=Math.max(2,v2ShapeBasePeriod(worldW));
+  const oct=v2OctavesForStep(2,stepSize);
+  const amp=worldW<=640?24:48;
+  const dx=Math.trunc((v2Fbm2(seed,x,z,worldW,p,oct,101)*amp)/FP_ONE);
+  const dz=Math.trunc((v2Fbm2(seed,x,z,worldW,p,oct,107)*amp)/FP_ONE);
+  return[v2Mod(x+dx,worldW),v2Mod(z+dz,worldW)];
+}
+function v2ShapeSample(seed,x,z,worldW,stepSize){
+  const st=stepSize|0||1;
+  const bp=v2ShapeBasePeriod(worldW);
+  const w=v2DomainWarp(seed,x,z,worldW,st);
+  const wx=w[0],wz=w[1];
+  const oCont=v2OctavesForStep(4,st);
+  const oEros=v2OctavesForStep(3,st);
+  const oPv=v2OctavesForStep(4,st);
+  const oCli=v2OctavesForStep(3,st);
+  const cont=v2Fbm2(seed,wx,wz,worldW,bp,oCont,211);
+  const eros=v2Fbm2(seed,wx,wz,worldW,bp*2,oEros,223);
+  const pv=v2Ridged2(seed,wx,wz,worldW,bp*2,oPv,227);
+  const temp=v2Fbm2(seed,x,z,worldW,Math.max(1,bp),oCli,233);
+  const hum=v2Fbm2(seed,x,z,worldW,Math.max(1,bp),oCli,239);
+  const baseQ=v2Spline(cont,V2_CONT_SPLINE);
+  const ampQ=v2Spline(eros,V2_EROS_SPLINE);
+  const pvQ=v2Spline(pv,V2_PV_SPLINE);
+  // Derivative-damped modulation: steep peaks get calmer fine detail
+  const detailScale=Math.max(0,FP_ONE-Math.min(FP_ONE,Math.abs(pvQ>>6)));
+  const fine=v2Fbm2(seed,wx,wz,worldW,bp*4,v2OctavesForStep(3,st),241);
+  const fineQ=fpMul64(fpMul64(fine,ampQ>>1),detailScale);
+  // Suppress peak amplitude under deep ocean so ocean floor stays smooth
+  const landMask=cont<=0?0:Math.min(FP_ONE,cont<<1);
+  const totalQ=baseQ+fpMul64(pvQ,landMask)+fineQ;
+  const hRaw=Math.round(totalQ/FP_ONE);
+  const h=Math.max(44,Math.min(360,hRaw));
+  return{cont,eros,pv,temp,hum,baseH:h,wx,wz};
+}
+function v2ShapeHeight(seed,x,z,worldW,stepSize){
+  return v2ShapeSample(seed,x,z,worldW,stepSize).baseH;
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

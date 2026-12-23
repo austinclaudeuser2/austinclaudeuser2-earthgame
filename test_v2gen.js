@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2 };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight };');
 const D = fn();
 
 // Step 28 checks
@@ -127,5 +127,39 @@ if (process.argv.includes('--fp')) {
     throw new Error('Step 30 fingerprint mismatch!\nGot: ' + JSON.stringify(fp) + '\nExp: ' + JSON.stringify(STEP30_EXPECTED));
   }
   console.log('Step 30 PASSED (all 640 whole-world and 20,480 sampled-window fingerprints match exactly)');
+}
+
+// Step 31: Terrain shape model seam equality, height diversity, octave fade, and fingerprints
+{
+  let s31Seam = 0;
+  for (const worldW of [640, 20480]) {
+    for (let i = -16; i <= 16; i++) {
+      const z = i * 29;
+      if (D.v2ShapeHeight(42, i, z, worldW, 1) !== D.v2ShapeHeight(42, i + worldW, z, worldW, 1)) s31Seam++;
+      if (D.v2ShapeHeight(42, z, i, worldW, 1) !== D.v2ShapeHeight(42, z, i + worldW, worldW, 1)) s31Seam++;
+    }
+  }
+  if (s31Seam !== 0) throw new Error('Step 31 seam diffs: ' + s31Seam);
+  let minH = 999, maxH = 0, h640 = fnvInit(), ocean = 0, plains = 0, high = 0;
+  for (let z = 0; z < 640; z += 4) for (let x = 0; x < 640; x += 4) {
+    const h = D.v2ShapeHeight(42, x, z, 640, 1);
+    if (h < minH) minH = h;
+    if (h > maxH) maxH = h;
+    if (h < 128) ocean++;
+    else if (h < 155) plains++;
+    else high++;
+    h640 = fnvStep(h640, h);
+  }
+  if (maxH - minH < 40) throw new Error('Step 31 terrain too flat: ' + minH + '..' + maxH);
+  if (D.v2OctavesForStep(4, 1) !== 4 || D.v2OctavesForStep(4, 4) !== 2 || D.v2OctavesForStep(4, 32) !== 1) {
+    throw new Error('Step 31 octave fade mismatch');
+  }
+  let h20k = fnvInit();
+  for (const [ox, oz] of [[-128, -128], [-128, 10240 - 128], [10240 - 128, -128], [10240, 10240]]) {
+    for (let z = 0; z < 256; z += 8) for (let x = 0; x < 256; x += 8) {
+      h20k = fnvStep(h20k, D.v2ShapeHeight(42, ox + x, oz + z, 20480, 1));
+    }
+  }
+  console.log('Step 31 PASSED (0 seam diffs; range ' + minH + '..' + maxH + '; ocean=' + ocean + ' plains=' + plains + ' high=' + high + '; fp640=' + h640.toString(16).padStart(8, '0') + ', fp20k=' + h20k.toString(16).padStart(8, '0') + ')');
 }
 

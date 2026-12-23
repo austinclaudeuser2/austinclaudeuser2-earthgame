@@ -159,3 +159,13 @@ Last updated: 2026-12-23
   - Math scan PASSED (`33` allowed `Math.*`, `0` banned, `0` `**`).
   - Step 30 PASSED (exact match across all fingerprints). Safari iPhone parity check deferred to next iPhone run.
 
+### Step 31: Terrain shape model (DONE)
+- Added pure block-free `i32` Q16 terrain shape model inside `// ==V2GEN==`: `V2_CONT_SPLINE`, `V2_EROS_SPLINE`, `V2_PV_SPLINE`, `v2Spline`, `v2OctavesForStep` (Trick 1 octave fade), `v2ShapeBasePeriod`, `v2DomainWarp`, `v2ShapeSample`, and `v2ShapeHeight`.
+- Uses derivative-damped `v2Ridged2` for peaks & valleys, domain warp so coastlines/ridges don't follow the grid, and spline-mapped continentalness/erosion/peaks-valleys centered around `TERRAIN_BASE = 140` and `WL = 128`.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`49` allowed `Math.*`, `0` banned, `0` `**`).
+  - `0` seam diffs across `640` and `20,480`.
+  - Height range `106..231` (seed 42, `640x640` stride 4): `ocean=4,986`, `plains=13,834`, `high=6,780`.
+  - Fingerprints: `fp640=062dc582`, `fp20k=28094d65`. Safari iPhone parity & large-sample visual check deferred to next iPhone run.
+
+
