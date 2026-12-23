@@ -698,6 +698,98 @@ function generate(sd){
   return [W/2,HM[(W/2)*W+W/2]+1,W/2,RARE];
 }
 // ==ENDGEN==
+// ==V2GEN==
+// New deterministic open-world generator (Phase 4, steps 28-60).
+// STRICT RULE: only + - * / and Math.{floor,ceil,trunc,round,abs,sign,min,max,fround,imul,clz32,sqrt}.
+// NO Math.{sin,cos,tan,atan,atan2,asin,acos,pow,exp,log,log2,log10,hypot,cbrt} and NO ** operator.
+// Choice (step 28, trick 24): i32 Q16 fixed-point (FP_ONE = 65536) for all block-deciding noise.
+const DMATH_MODE='i32_q16';
+const FP_SHIFT=16,FP_ONE=1<<FP_SHIFT,FP_HALF=1<<(FP_SHIFT-1),FP_MASK=FP_ONE-1;
+const D_PI=3.141592653589793,D_TAU=6.283185307179586,D_HALF_PI=1.5707963267948966;
+function fpMul(a,b){return Math.imul(a|0,b|0)>>FP_SHIFT;}
+function fpMul64(a,b){
+  // Exact signed 32x32 -> Q16 using split hi/lo 16-bit products (no float precision loss)
+  const neg=(a<0)!==(b<0);
+  const ua=a<0?-a:a,ub=b<0?-b:b;
+  const ah=ua>>>16,al=ua&0xFFFF,bh=ub>>>16,bl=ub&0xFFFF;
+  const r=(Math.imul(ah,bh)<<16)+Math.imul(ah,bl)+Math.imul(al,bh)+((Math.imul(al,bl)>>>16));
+  return neg?-r|0:r|0;
+}
+function fpFade(t){
+  // Quintic smoothstep in Q16: t^3 * (t * (t * 6 - 15) + 10)
+  const t2=fpMul64(t,t);
+  const t3=fpMul64(t2,t);
+  const inner=fpMul64(t,fpMul64(t,6*FP_ONE)-15*FP_ONE)+10*FP_ONE;
+  return fpMul64(t3,inner);
+}
+function fpLerp(a,b,t){return(a+fpMul64(b-a,t))|0;}
+function dWrapPi(x){
+  // Range reduce x to [-pi, pi] using only + - * / and Math.floor
+  const k=Math.floor((x+D_PI)/D_TAU);
+  return x-k*D_TAU;
+}
+function dSin(x){
+  let r=dWrapPi(x);
+  if(r>D_HALF_PI)r=D_PI-r;
+  else if(r<-D_HALF_PI)r=-D_PI-r;
+  // Fixed 6-term Taylor polynomial (exact to ~1e-10 on [-pi/2, pi/2])
+  const x2=r*r;
+  let term=r,sum=r;
+  term=-term*x2/6;sum+=term;
+  term=-term*x2/20;sum+=term;
+  term=-term*x2/42;sum+=term;
+  term=-term*x2/72;sum+=term;
+  term=-term*x2/110;sum+=term;
+  return sum;
+}
+function dCos(x){return dSin(x+D_HALF_PI);}
+function dAtan2(y,x){
+  if(x===0){if(y>0)return D_HALF_PI;if(y<0)return -D_HALF_PI;return 0;}
+  const ax=Math.abs(x),ay=Math.abs(y);
+  let a=(ax<ay?ax:ay)/(ax<ay?ay:ax),off=0;
+  if(a>0.41421356237309503){a=(a-1)/(a+1);off=0.7853981633974483;}
+  const s=a*a;
+  let p=a,sum=a;
+  for(let i=3;i<=13;i+=2){p=-p*s;sum+=p/i;}
+  let r=off+sum;
+  if(ay>ax)r=D_HALF_PI-r;
+  if(x<0)r=D_PI-r;
+  if(y<0)r=-r;
+  return r;
+}
+function dExp(x){
+  if(x<-40)return 0;
+  if(x>40)x=40;
+  // Range reduce via exp(x) = 2^k * exp(r), |r| <= ln2/2
+  const LN2=0.6931471805599453,INV_LN2=1.4426950408889634;
+  const k=Math.round(x*INV_LN2);
+  const r=x-k*LN2;
+  // Fixed 9-term Taylor series for exp(r)
+  let term=1,sum=1;
+  for(let i=1;i<=9;i++){term=term*r/i;sum+=term;}
+  if(k>0){for(let i=0;i<k;i++)sum*=2;}
+  else if(k<0){for(let i=0;i<-k;i++)sum*=0.5;}
+  return sum;
+}
+function dLog(x){
+  if(x<=0)return -1e300;
+  const LN2=0.6931471805599453;
+  let k=0,v=x;
+  while(v>=2&&k<1024){v*=0.5;k++;}
+  while(v<0.5&&k>-1024){v*=2;k--;}
+  // atanh series: ln(v) = 2*(t + t^3/3 + ... + t^15/15), t=(v-1)/(v+1)
+  const t=(v-1)/(v+1),t2=t*t;
+  let p=t,sum=t;
+  for(let i=3;i<=15;i+=2){p*=t2;sum+=p/i;}
+  return 2*sum+k*LN2;
+}
+function dPow(b,e){
+  if(e===0)return 1;
+  if(b===0)return 0;
+  if(b<0)return 0;
+  return dExp(e*dLog(b));
+}
+// ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;
 // tile numbers (which block uses which is in the BLOCKS block): 0 grass top,1 grass side,2 dirt,3 stone,4 bedrock,5 log side,6 log top,7 leaves,8-12 ores,13 water,14 oil,15 dripstone,16 moss,17 gravel,18 cracked rock

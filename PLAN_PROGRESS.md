@@ -129,3 +129,13 @@ Last updated: 2026-12-23
 - **Verification Results (Node)**:
   - All 5 presets pass `assertWorldConfig()`.
   - Bad cell width (`300`), bad structure width (`640` with `bigStructures: true`), and bad height (`300`) all correctly threw errors.
+
+### Step 28: Deterministic maths (DONE)
+- Added `// ==V2GEN== ... // ==ENDV2GEN==` block containing `DMATH_MODE = 'i32_q16'` (Trick 24: i32 Q16 fixed-point, `FP_ONE = 65536`, exact across JS/Node/Safari/WASM SIMD/WebGPU), `fpMul`, `fpMul64`, `fpFade`, `fpLerp`, and deterministic `+ - * /` implementations of `dSin`, `dCos`, `dAtan2` (range-reduced), `dExp`, `dLog`, and `dPow`.
+- Added `test_v2gen.js` static scanner verifying zero banned `Math.*` calls and zero `**` operators inside `// ==V2GEN==`.
+- **Verification Results (Node)**:
+  - Syntax check passed (`179,413 chars`).
+  - Math scan PASSED (`9` allowed `Math.*` calls, `0` banned, `0` `**`).
+  - Max errors: `sin = 5.63e-8`, `cos = 5.63e-8`, `atan2 = 6.27e-8`, `exp(rel) = 1.54e-12`, `log = 1.01e-9`.
+  - `fpFade(0 / half / 1)` = `0 / 32768 / 65536`.
+  - Note: Safari iPhone timing comparison (fixed-point vs doubles) will be recorded on the next iPhone check.
