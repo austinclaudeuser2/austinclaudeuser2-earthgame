@@ -1985,10 +1985,147 @@ function setTimeOfDay(t){
   const wr=0.95,wg=0.56,wb=0.34;
   const fr=nr+(dr-nr)*day,fg=ng+(dg-ng)*day,fb=nb+(db-nb)*day;
   SUN_CLOCK.fogColor.setRGB(fr+(wr-fr)*dusk*0.6,fg+(wg-fg)*dusk*0.6,fb+(wb-fb)*dusk*0.6);
+  if(typeof SHADOW_STATE!=='undefined')SHADOW_STATE.dirty=true;
   if(typeof window!=='undefined')window.SUN_CLOCK=SUN_CLOCK;
   return SUN_CLOCK;
 }
 setTimeOfDay(SUN_CLOCK.time);
+
+// ---------- near shadow map (step 26) ----------
+// Single-cascade WebGL2 depth texture snapped to whole texels so edges never crawl.
+// Re-rendered only when sun moves >= 1 texel angle or player crosses a snap step.
+const SHADOW_SIZE=1024,SHADOW_RANGE=64,SHADOW_TEXEL=(SHADOW_RANGE*2)/SHADOW_SIZE;
+const SHADOW_BIAS_MAT=new THREE.Matrix4().set(
+  0.5,0,0,0.5,
+  0,0.5,0,0.5,
+  0,0,0.5,0.5,
+  0,0,0,1
+);
+const SHADOW_STATE={
+  enabled:true,
+  rt:null,
+  depthTex:null,
+  cam:new THREE.OrthographicCamera(-SHADOW_RANGE,SHADOW_RANGE,SHADOW_RANGE,-SHADOW_RANGE,1,220),
+  mat:new THREE.Matrix4(),
+  matSlab:null,
+  matCut:null,
+  lastSunDir:new THREE.Vector3(0,1,0),
+  lastSnapX:1e9,lastSnapY:1e9,lastSnapZ:1e9,
+  renders:0,
+  lastMs:0,
+  dirty:true
+};
+const _shTmpRight=new THREE.Vector3(),_shTmpUp=new THREE.Vector3(),_shTmpCenter=new THREE.Vector3(),_shTmpEye=new THREE.Vector3();
+function computeShadowMatrix(sunDir,px,py,pz,outCam){
+  const cam=outCam||SHADOW_STATE.cam;
+  const ref=(Math.abs(sunDir.y)>0.98)?_shTmpRight.set(1,0,0):_shTmpRight.set(0,1,0);
+  _shTmpRight.crossVectors(ref,sunDir).normalize();
+  _shTmpUp.crossVectors(sunDir,_shTmpRight).normalize();
+  const cx=px*_shTmpRight.x+py*_shTmpRight.y+pz*_shTmpRight.z;
+  const cy=px*_shTmpUp.x+py*_shTmpUp.y+pz*_shTmpUp.z;
+  const sx=Math.round(cx/SHADOW_TEXEL)*SHADOW_TEXEL;
+  const sy=Math.round(cy/SHADOW_TEXEL)*SHADOW_TEXEL;
+  const dx=(sx-cx)*_shTmpRight.x+(sy-cy)*_shTmpUp.x;
+  const dy=(sx-cx)*_shTmpRight.y+(sy-cy)*_shTmpUp.y;
+  const dz=(sx-cx)*_shTmpRight.z+(sy-cy)*_shTmpUp.z;
+  _shTmpCenter.set(dx,py+dy,dz);
+  _shTmpEye.copy(_shTmpCenter).addScaledVector(sunDir,110);
+  cam.position.copy(_shTmpEye);
+  cam.up.copy(_shTmpUp);
+  cam.lookAt(_shTmpCenter);
+  cam.updateMatrixWorld(true);
+  SHADOW_STATE.mat.copy(SHADOW_BIAS_MAT).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+  return{snapX:sx,snapY:sy,dx,dy,dz,mat:SHADOW_STATE.mat};
+}
+function ensureShadowTarget(){
+  if(SHADOW_STATE.rt||typeof THREE.WebGLRenderTarget==='undefined')return SHADOW_STATE.rt;
+  const dt=new THREE.DepthTexture(SHADOW_SIZE,SHADOW_SIZE);
+  dt.format=THREE.DepthFormat;dt.type=THREE.UnsignedShortType;
+  dt.minFilter=THREE.NearestFilter;dt.magFilter=THREE.NearestFilter;
+  const rt=new THREE.WebGLRenderTarget(SHADOW_SIZE,SHADOW_SIZE,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false});
+  rt.depthTexture=dt;
+  SHADOW_STATE.rt=rt;SHADOW_STATE.depthTex=dt;
+  return rt;
+}
+function makeShadowMaterial(tex,useSlab){
+  return new THREE.ShaderMaterial({
+    glslVersion:THREE.GLSL3,
+    uniforms:{uTex:{value:tex},uSecOff:{value:getSecOffTex()}},
+    vertexShader:`
+      attribute vec4 aP0;
+      attribute vec4 aP1;
+      ${useSlab?'attribute float aSec;':''}
+      uniform sampler2D uSecOff;
+      out vec2 vLocalUV;
+      out float vTile;
+      void main(){
+        ${useSlab?`vec4 sInfo=texelFetch(uSecOff,ivec2(int(aSec),0),0);if(sInfo.w<0.0){gl_Position=vec4(2.0,2.0,2.0,1.0);vLocalUV=vec2(0.0);vTile=0.0;return;}vec3 secOff=sInfo.xyz;`:`vec3 secOff=vec3(0.0);`}
+        int vid=gl_VertexID;
+        float u=(vid==1||vid==2)?1.0:0.0;
+        float v=(vid>=2)?1.0:0.0;
+        float qx=aP0.x,qy=aP0.y,qz=aP0.z,fw=aP0.w;
+        float f=mod(fw,8.0),w=floor(fw/8.0)+1.0,h=aP1.y+1.0;
+        vTile=aP1.x;
+        vec3 p;
+        if(f<0.5){p=vec3(qx+1.0,qy+v*w,qz+(1.0-u)*h);vLocalUV=vec2(u*h,v*w);}
+        else if(f<1.5){p=vec3(qx,qy+v*w,qz+u*h);vLocalUV=vec2(u*h,v*w);}
+        else if(f<2.5){p=vec3(qx+u*w,qy+1.0,qz+(1.0-v)*h);vLocalUV=vec2(u*w,v*h);}
+        else if(f<3.5){p=vec3(qx+u*w,qy,qz+v*h);vLocalUV=vec2(u*w,v*h);}
+        else if(f<4.5){p=vec3(qx+u*h,qy+v*w,qz+1.0);vLocalUV=vec2(u*h,v*w);}
+        else{p=vec3(qx+(1.0-u)*h,qy+v*w,qz);vLocalUV=vec2(u*h,v*w);}
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(p+secOff,1.0);
+      }
+    `,
+    fragmentShader:`
+      precision highp sampler2DArray;
+      uniform sampler2DArray uTex;
+      in vec2 vLocalUV;
+      in float vTile;
+      out vec4 fragColor;
+      void main(){
+        if(vTile==7.0){vec4 c=texture(uTex,vec3(vLocalUV.x,1.0-vLocalUV.y,vTile));if(c.a<0.5)discard;}
+        fragColor=vec4(1.0);
+      }
+    `,
+    colorWrite:false,
+    depthWrite:true
+  });
+}
+function needsShadowUpdate(){
+  if(!SHADOW_STATE.enabled||SUN_CLOCK.sunDir.y<=0.02)return false;
+  if(SHADOW_STATE.dirty)return true;
+  if(SHADOW_STATE.lastSunDir.distanceTo(SUN_CLOCK.sunDir)>=2.0/SHADOW_SIZE)return true;
+  return Math.abs(pos.x-SHADOW_STATE.lastSnapX)>=SHADOW_TEXEL||
+    Math.abs(pos.y-SHADOW_STATE.lastSnapY)>=SHADOW_TEXEL||
+    Math.abs(pos.z-SHADOW_STATE.lastSnapZ)>=SHADOW_TEXEL;
+}
+function renderShadowMap(){
+  if(!SHADOW_STATE.enabled||!worldGroup||!_slabGroup||typeof renderer==='undefined'||!renderer)return;
+  if(!needsShadowUpdate())return;
+  const rt=ensureShadowTarget();if(!rt)return;
+  const t0=performance.now();
+  computeShadowMatrix(SUN_CLOCK.sunDir,pos.x,pos.y+1.62,pos.z);
+  SHADOW_STATE.lastSunDir.copy(SUN_CLOCK.sunDir);
+  SHADOW_STATE.lastSnapX=pos.x;SHADOW_STATE.lastSnapY=pos.y;SHADOW_STATE.lastSnapZ=pos.z;
+  SHADOW_STATE.dirty=false;
+  const prevTarget=renderer.getRenderTarget(),prevBg=scene.background;
+  const savedVis=[],savedCut=[];
+  for(let i=0;i<SLABS.length;i++)if(SLABS[i].mesh){savedVis.push([SLABS[i].mesh,SLABS[i].mesh.material]);SLABS[i].mesh.material=SHADOW_STATE.matSlab;}
+  for(let i=0;i<CUT.length;i++)if(CUT[i]){savedCut.push([CUT[i],CUT[i].material]);CUT[i].material=SHADOW_STATE.matCut;}
+  scene.background=null;
+  renderer.setRenderTarget(rt);renderer.clear(false,true,false);renderer.render(scene,SHADOW_STATE.cam);
+  renderer.setRenderTarget(prevTarget);scene.background=prevBg;
+  for(const [m,mat] of savedVis)m.material=mat;
+  for(const [m,mat] of savedCut)m.material=mat;
+  if(MAT){
+    for(const k of ['solid','solidSlab','solidShared']){
+      const u=MAT[k]&&MAT[k].uniforms;
+      if(u&&u.uShadowMap){u.uShadowMap.value=SHADOW_STATE.depthTex;u.uShadowMat.value.copy(SHADOW_STATE.mat);u.uShadowEnabled.value=1.0;}
+    }
+  }
+  SHADOW_STATE.lastMs=performance.now()-t0;SHADOW_STATE.renders++;
+  if(typeof window!=='undefined')window.SHADOW_STATE=SHADOW_STATE;
+}
 
 function makePackedSolidMaterial(tex,instanced,useSlab){
   return new THREE.ShaderMaterial({
@@ -2006,7 +2143,12 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
       uMoonColor:SUN_UNIFORMS.uMoonColor,
       uBlkColor:SUN_UNIFORMS.uBlkColor,
       uFogColor:SUN_UNIFORMS.uFogColor,
-      uSunVis:SUN_UNIFORMS.uSunVis
+      uSunVis:SUN_UNIFORMS.uSunVis,
+      uShadowMap:{value:SHADOW_STATE.depthTex},
+      uShadowMat:{value:new THREE.Matrix4()},
+      uShadowEnabled:{value:0.0},
+      uShadowRange:{value:SHADOW_RANGE},
+      uFarSunVis:{value:1.0}
     },
     vertexShader:`
       ${instanced?'':'attribute float aCorner;'}
@@ -2027,6 +2169,7 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
       out float vFog;
       out float vFade;
       out float vDist;
+      out vec3 vWorldPos;
       void main(){
         ${useSlab?`
         vec4 sInfo=texelFetch(uSecOff,ivec2(int(aSec),0),0);
@@ -2066,7 +2209,8 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
         else if(f<3.5){p=vec3(qx+u*w,qy,qz+v*h);vLocalUV=vec2(u*w,v*h);vNorm=vec3(0.0,-1.0,0.0);}
         else if(f<4.5){p=vec3(qx+u*h,qy+v*w,qz+1.0);vLocalUV=vec2(u*h,v*w);vNorm=vec3(0.0,0.0,1.0);}
         else{p=vec3(qx+(1.0-u)*h,qy+v*w,qz);vLocalUV=vec2(u*h,v*w);vNorm=vec3(0.0,0.0,-1.0);}
-        vec4 mv=modelViewMatrix*vec4(p+secOff,1.0);
+        vWorldPos=p+secOff;
+        vec4 mv=modelViewMatrix*vec4(vWorldPos,1.0);
         vFog=clamp((-mv.z-uFogNear)/max(0.001,uFogFar-uFogNear),0.0,1.0);
         vDist=-mv.z;
         gl_Position=projectionMatrix*mv;
@@ -2090,7 +2234,13 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
       in float vAO;
       in float vFog;
       in float vFade;
+      uniform sampler2D uShadowMap;
+      uniform mat4 uShadowMat;
+      uniform float uShadowEnabled;
+      uniform float uShadowRange;
+      uniform float uFarSunVis;
       in float vDist;
+      in vec3 vWorldPos;
       out vec4 fragColor;
       void main(){
         if(vFade<0.999){
@@ -2103,10 +2253,31 @@ function makePackedSolidMaterial(tex,instanced,useSlab){
         // Hardware REPEAT wrapping on TEXTURE_2D_ARRAY keeps derivatives continuous and prevents tile-border bleeding or shimmer (step 24)
         vec4 c=texture(uTex,vec3(vLocalUV.x,1.0-vLocalUV.y,tl));
         if(c.a<0.5)discard;
-        // Linear-space lighting (step 25): albedo * (sun * N·L * sunVis * sky + sky * skyLight/15 + blk) with AO on ambient only
+        // Linear-space lighting (step 25) + near shadow map (step 26)
         vec3 albedo=pow(max(c.rgb,0.0),vec3(2.2));
         float ndl=max(dot(vNorm,uSunDir),0.0);
-        vec3 direct=uSunColor*ndl*uSunVis*vSky;
+        float shVis=uSunVis;
+        if(uShadowEnabled>0.5&&ndl>0.0&&vSky>0.0){
+          float hFade=smoothstep(0.02,0.14,uSunDir.y);
+          float dXZ=length(vWorldPos.xz);
+          float edgeBlend=smoothstep(uShadowRange-10.0,uShadowRange,dXZ);
+          vec4 sc=uShadowMat*vec4(vWorldPos,1.0);
+          float nearVis=1.0;
+          if(sc.x>0.0&&sc.x<1.0&&sc.y>0.0&&sc.y<1.0&&sc.z>0.0&&sc.z<1.0){
+            float bias=max(0.0018,0.0045*(1.0-ndl));
+            float texel=1.0/1024.0;
+            float sum=0.0;
+            for(int dy=0;dy<=1;dy++)for(int dx=0;dx<=1;dx++){
+              float d=texture(uShadowMap,sc.xy+(vec2(float(dx),float(dy))-0.5)*texel).r;
+              sum+=(sc.z-bias<=d)?1.0:0.0;
+            }
+            nearVis=sum*0.25;
+          }
+          int sbx=int(gl_FragCoord.x)&3,sby=int(gl_FragCoord.y)&3;
+          float sbayer=float(((sbx^sby)*3+sby*2)&15)/16.0;
+          shVis=mix(nearVis,uFarSunVis,step(sbayer,edgeBlend))*hFade;
+        }
+        vec3 direct=uSunColor*ndl*shVis*vSky;
         float night=1.0-clamp(uSunDir.y*3.0,0.0,1.0);
         vec3 ambient=(uSkyColor*vSky+uMoonColor*night*vSky+uBlkColor*vBlk)*vAO;
         vec3 lit=albedo*(direct+ambient+vec3(0.004));
@@ -2416,6 +2587,9 @@ function buildWorld(){
   const cx2=cvs.getContext('2d'),im=cx2.createImageData(TS*AT,TS*AT);im.data.set(apx);cx2.putImageData(im,0,0);
   const tex=new THREE.CanvasTexture(cvs);tex.magFilter=THREE.NearestFilter;tex.minFilter=THREE.NearestFilter;tex.generateMipmaps=false;
   const texArr=createBlockTextureArray(renderer,apx);
+  SHADOW_STATE.matSlab=makeShadowMaterial(texArr,true);
+  SHADOW_STATE.matCut=makeShadowMaterial(texArr,false);
+  SHADOW_STATE.dirty=true;
   MAT={solid:makePackedSolidMaterial(texArr,true,false),
     solidSlab:makePackedSolidMaterial(texArr,true,true),
     solidShared:makePackedSolidMaterial(texArr,false,false),
@@ -2881,7 +3055,7 @@ function frame(t){
     flush(8);
     if(d)p3=performance.now();
   }
-  if(worldGroup&&playing)renderer.render(scene,camera);
+  if(worldGroup&&playing){renderShadowMap();renderer.render(scene,camera);}
   if(d){
     const p4=performance.now();
     if(active&&dbgPrevActive&&ft<2000){dbgRecord(ft,p1-p0,p2-p1,p3-p2,p4-p3);dbgWindow(ft);}

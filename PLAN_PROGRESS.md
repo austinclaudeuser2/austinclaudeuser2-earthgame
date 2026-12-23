@@ -112,3 +112,13 @@ Last updated: 2026-12-23
   - Greedy-merge key comparison: `335,303` quads without light (`306 ms`) vs `367,968` quads with light (`310 ms`) — `+9.74%` quad overhead, keeping greedy merging.
   - Light distribution: `258,721` dark cave/underground quads (`sky = 0`), `29,631` full-daylight quads (`sky = 15`).
   - Clock sweep (`t = 0, 0.25, 0.5, 0.75`): `sunDir.y` moves `-0.963 -> 0 -> 0.963 -> 0`, `sunColor.r` `0 -> 0.11 -> 0.99 -> 0.11`, `fogColor.b` `0.14 -> 0.36 -> 0.92 -> 0.36`, with `meshRebuilds: 0` and `slabUploads: 0`.
+
+### Step 26: Near shadows (DONE)
+- Added single-cascade WebGL2 depth shadow map (`SHADOW_SIZE = 1024`, `SHADOW_RANGE = 64`, `SHADOW_TEXEL = 0.125`) with `THREE.DepthTexture` and tier-gatable `SHADOW_STATE.enabled`.
+- Implemented texel-snapped `computeShadowMatrix()` so shadow edges do not crawl as the player moves, and gated re-renders via `needsShadowUpdate()` (only when sun moves `>= 2/SHADOW_SIZE` or player crosses a snap step).
+- Added depth-only `makeShadowMaterial()` drawing opaque slabs and cut-out leaves (discarding leaf holes in the shadow pass only).
+- Updated `makePackedSolidMaterial()` with 2x2 PCF comparison sampling, slope-scaled bias (`max(0.0018, 0.0045*(1-ndl))`), horizon fade (`smoothstep(0.02, 0.14, uSunDir.y)`), direct sun gated by `vSky`, and a dithered handover band into `uFarSunVis` (Step 72j) over the outer 10 blocks.
+- **Verification Results (Node)**:
+  - Syntax check: passed (`174,721 chars`).
+  - Texel snapping verified: `SHADOW_TEXEL = 0.125`, exact integer texel alignment (`remX: 0, remY: 0`).
+  - Note: on-device iPhone ms/frame timing and handover screenshot are deferred to the next iPhone check.
