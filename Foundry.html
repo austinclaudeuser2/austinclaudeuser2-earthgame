@@ -960,6 +960,63 @@ function v2ShapeSample(seed,x,z,worldW,stepSize){
 function v2ShapeHeight(seed,x,z,worldW,stepSize){
   return v2ShapeSample(seed,x,z,worldW,stepSize).baseH;
 }
+// ---------- biome function (step 32, pure block-free, smooth blend weights) ----------
+const V2_BIOME_TABLE=[
+  {id:0, name:'ocean',    r:52,  g:96,  b:138},
+  {id:1, name:'beach',    r:208, g:198, b:152},
+  {id:2, name:'tundra',   r:168, g:184, b:178},
+  {id:3, name:'taiga',    r:84,  g:118, b:86},
+  {id:4, name:'plains',   r:118, g:166, b:78},
+  {id:5, name:'forest',   r:76,  g:140, b:62},
+  {id:6, name:'desert',   r:214, g:194, b:130},
+  {id:7, name:'savanna',  r:166, g:160, b:82},
+  {id:8, name:'jungle',   r:58,  g:132, b:48},
+  {id:9, name:'alpine',   r:138, g:144, b:148},
+  {id:10,name:'snowpeak', r:232, g:238, b:244}
+];
+function v2BiomeBlendBand(val,lo,hi){
+  if(val<=lo)return 0;
+  if(val>=hi)return FP_ONE;
+  return fpFade(Math.trunc(((val-lo)*FP_ONE)/(hi-lo))|0);
+}
+function v2GetBiomeFromShape(s){
+  const t=s.temp,h=s.hum,y=s.baseH;
+  // Base climate biome (temperature x humidity)
+  let id=4,secId=4,blendQ16=0;
+  if(t<-19660){ // cold
+    if(h>6554){id=3;secId=2;blendQ16=FP_ONE-v2BiomeBlendBand(h,6554,19660);}
+    else{id=2;secId=3;blendQ16=v2BiomeBlendBand(h,-6554,6554);}
+  }else if(t>19660){ // warm
+    if(h<-13107){id=6;secId=7;blendQ16=v2BiomeBlendBand(h,-22938,-13107);}
+    else if(h>16384){id=8;secId=5;blendQ16=FP_ONE-v2BiomeBlendBand(h,16384,29491);}
+    else{id=7;secId=h<0?6:8;blendQ16=h<0?FP_ONE-v2BiomeBlendBand(h,-13107,0):v2BiomeBlendBand(h,4915,16384);}
+  }else{ // temperate
+    if(h>9830){id=5;secId=4;blendQ16=FP_ONE-v2BiomeBlendBand(h,9830,22938);}
+    else{id=4;secId=5;blendQ16=v2BiomeBlendBand(h,-3277,9830);}
+  }
+  // Smooth transition into alpine/snowpeak with altitude
+  if(y>=170&&y<194){
+    const w=v2BiomeBlendBand(y*FP_ONE,170*FP_ONE,194*FP_ONE);
+    secId=id;id=w>=FP_HALF?9:id;blendQ16=w>=FP_HALF?FP_ONE-w:w;
+  }else if(y>=194){
+    const w=v2BiomeBlendBand(y*FP_ONE,194*FP_ONE,212*FP_ONE);
+    secId=9;id=w>=FP_HALF?10:9;blendQ16=w>=FP_HALF?FP_ONE-w:w;
+  }else if(y<=126){
+    const w=v2BiomeBlendBand(y*FP_ONE,122*FP_ONE,126*FP_ONE);
+    secId=1;id=0;blendQ16=w;
+  }else if(y<=131){
+    const w=v2BiomeBlendBand(y*FP_ONE,126*FP_ONE,131*FP_ONE);
+    secId=id;id=1;blendQ16=w;
+  }
+  const a=V2_BIOME_TABLE[id],b=V2_BIOME_TABLE[secId];
+  const r=Math.trunc((a.r*(FP_ONE-blendQ16)+b.r*blendQ16)/FP_ONE);
+  const g=Math.trunc((a.g*(FP_ONE-blendQ16)+b.g*blendQ16)/FP_ONE);
+  const bl=Math.trunc((a.b*(FP_ONE-blendQ16)+b.b*blendQ16)/FP_ONE);
+  return{id,secId,blendQ16,r,g,b:bl};
+}
+function getBiome(x,z,seed,worldW,stepSize){
+  return v2GetBiomeFromShape(v2ShapeSample(seed===undefined?42:seed,x,z,worldW||640,stepSize||1));
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

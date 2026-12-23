@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome };');
 const D = fn();
 
 // Step 28 checks
@@ -161,5 +161,32 @@ if (process.argv.includes('--fp')) {
     }
   }
   console.log('Step 31 PASSED (0 seam diffs; range ' + minH + '..' + maxH + '; ocean=' + ocean + ' plains=' + plains + ' high=' + high + '; fp640=' + h640.toString(16).padStart(8, '0') + ', fp20k=' + h20k.toString(16).padStart(8, '0') + ')');
+}
+
+// Step 32: Biome seam equality, blend weights, diversity, and fingerprints
+{
+  let s32Seam = 0;
+  for (const worldW of [640, 20480]) {
+    for (let i = -16; i <= 16; i++) {
+      const z = i * 31;
+      const a = D.getBiome(i, z, 42, worldW, 1), b = D.getBiome(i + worldW, z, 42, worldW, 1);
+      if (a.id !== b.id || a.secId !== b.secId || a.blendQ16 !== b.blendQ16 || a.r !== b.r || a.g !== b.g || a.b !== b.b) s32Seam++;
+      const c = D.getBiome(z, i, 42, worldW, 1), d = D.getBiome(z, i + worldW, 42, worldW, 1);
+      if (c.id !== d.id || c.secId !== d.secId || c.blendQ16 !== d.blendQ16 || c.r !== d.r || c.g !== d.g || c.b !== d.b) s32Seam++;
+    }
+  }
+  if (s32Seam !== 0) throw new Error('Step 32 seam diffs: ' + s32Seam);
+  const counts = new Int32Array(D.V2_BIOME_TABLE.length);
+  let blended = 0, fp640 = fnvInit();
+  for (let z = 0; z < 640; z += 4) for (let x = 0; x < 640; x += 4) {
+    const bm = D.getBiome(x, z, 42, 640, 1);
+    counts[bm.id]++;
+    if (bm.blendQ16 > 0 && bm.blendQ16 < D.FP_ONE) blended++;
+    fp640 = fnvStep(fp640, bm.id);
+    fp640 = fnvStep(fp640, bm.blendQ16);
+  }
+  const seen = [...counts].filter(c => c > 0).length;
+  if (seen < 4) throw new Error('Step 32 too few biomes seen: ' + seen);
+  console.log('Step 32 PASSED (0 seam diffs; biomesSeen=' + seen + '/' + counts.length + '; blended=' + blended + '; fp640=' + fp640.toString(16).padStart(8, '0') + ')');
 }
 

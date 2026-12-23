@@ -168,4 +168,13 @@ Last updated: 2026-12-23
   - Height range `106..231` (seed 42, `640x640` stride 4): `ocean=4,986`, `plains=13,834`, `high=6,780`.
   - Fingerprints: `fp640=062dc582`, `fp20k=28094d65`. Safari iPhone parity & large-sample visual check deferred to next iPhone run.
 
+### Step 32: Biome function (DONE)
+- Added pure block-free biome table (`V2_BIOME_TABLE`, 11 biomes: ocean, beach, tundra, taiga, plains, forest, desert, savanna, jungle, alpine, snowpeak), `v2BiomeBlendBand`, `v2GetBiomeFromShape`, and `getBiome(x, z, seed, worldW, stepSize)` inside `// ==V2GEN==`.
+- Computes smooth `fpFade`-based Q16 blend weights (`blendQ16`) and secondary biome (`secId`) so biome borders are curved and blended, never straight lines or hard dithering.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`53` allowed `Math.*`, `0` banned, `0` `**`).
+  - `0` seam diffs across `640` and `20,480`.
+  - `biomesSeen=10/11`, `blended=17,137`, `fp640=b5c745f2`. Safari iPhone parity deferred to next iPhone run.
+
+
 
