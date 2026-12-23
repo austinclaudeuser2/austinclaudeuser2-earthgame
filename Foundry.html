@@ -2826,7 +2826,6 @@ function setTimeOfDay(t){
   if(typeof window!=='undefined')window.SUN_CLOCK=SUN_CLOCK;
   return SUN_CLOCK;
 }
-setTimeOfDay(SUN_CLOCK.time);
 
 // ---------- near shadow map (step 26) ----------
 // Single-cascade WebGL2 depth texture snapped to whole texels so edges never crawl.
@@ -2852,6 +2851,7 @@ const SHADOW_STATE={
   lastMs:0,
   dirty:true
 };
+setTimeOfDay(SUN_CLOCK.time);
 const _shTmpRight=new THREE.Vector3(),_shTmpUp=new THREE.Vector3(),_shTmpCenter=new THREE.Vector3(),_shTmpEye=new THREE.Vector3();
 function computeShadowMatrix(sunDir,px,py,pz,outCam){
   const cam=outCam||SHADOW_STATE.cam;
