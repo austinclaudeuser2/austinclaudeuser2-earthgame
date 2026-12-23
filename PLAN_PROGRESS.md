@@ -220,6 +220,14 @@ Last updated: 2026-12-23
   - `ZB=32`, `H=384`, `bottomEmpty=true`, `seamDiffs=0`, `orderDiffs=0`.
   - Fingerprints: `fp640_c0=ba3a31eb`, `fp20k_c0=3f1d16f5`.
 
+### Step 40: Cell system and structure grid (DONE)
+- Added macro-cell (`V2_CELL_SZ = 128`, `V2_CELL_REACH = 128`, LRU max 128) and structure-cell (`V2_STRUCT_SZ = 512`, `V2_STRUCT_MARGIN = 150`, LRU max 64) pure descriptor caches inside `// ==V2GEN==`: `v2GetCellDesc`, `v2GetCellsForChunk` (3x3 wrapped lookup), `v2GetStructCellDesc`, and `v2GetStructForChunk`.
+- Both roll chance first so most cells build nothing; structure centres stay at least 150 blocks from every cell edge so footprints up to `300x300` never leave their cell.
+- **Verification Results (Node, `node test_v2gen.js --fp`)**:
+  - Math scan PASSED (`107` allowed `Math.*`, `0` banned, `0` `**`).
+  - `cellWrapOk=true`, `activeCellFoundFromNb=true`, `structCount20k=572`, `edgeViol=0`.
+
+
 
 
 

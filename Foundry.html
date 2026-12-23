@@ -1349,6 +1349,83 @@ function generateColumn(cx,cz,cfg){
   v2ColCollapseUniform(col);
   return col;
 }
+// ---------- cell system & structure grid (step 40, pure LRU caches) ----------
+const V2_CELL_SZ=128,V2_CELL_REACH=128,V2_CELL_CACHE_MAX=128;
+const V2_STRUCT_SZ=512,V2_STRUCT_MARGIN=150,V2_STRUCT_CACHE_MAX=64;
+const _v2CellCache=new Map(),_v2StructCache=new Map();
+function v2ClearCellCaches(){_v2CellCache.clear();_v2StructCache.clear();}
+function v2CellRng(seed,cx,cz,step){
+  return v2Hash2(seed,cx,cz,1009+(step|0)*7919); // [0..65535]
+}
+function v2GetCellDesc(seed,cellX,cellZ,worldW){
+  const sd=seed===undefined?42:seed|0,ww=worldW||640;
+  const cellsPerAxis=Math.max(1,Math.trunc(ww/V2_CELL_SZ));
+  const wcx=v2Mod(cellX|0,cellsPerAxis),wcz=v2Mod(cellZ|0,cellsPerAxis);
+  const key=sd+':'+ww+':'+wcx+':'+wcz;
+  const hit=_v2CellCache.get(key);
+  if(hit){_v2CellCache.delete(key);_v2CellCache.set(key,hit);return hit;}
+  // Roll chance first so most cells build nothing (~25% active)
+  const roll=v2CellRng(sd,wcx,wcz,0);
+  const active=roll<16384;
+  let desc;
+  if(!active){
+    desc={cellX:wcx,cellZ:wcz,active:false,features:[]};
+  }else{
+    const ox=wcx*V2_CELL_SZ,oz=wcz*V2_CELL_SZ;
+    const lx=v2CellRng(sd,wcx,wcz,1)%V2_CELL_SZ;
+    const lz=v2CellRng(sd,wcx,wcz,2)%V2_CELL_SZ;
+    const rad=4+(v2CellRng(sd,wcx,wcz,3)%Math.min(20,V2_CELL_REACH));
+    desc={cellX:wcx,cellZ:wcz,active:true,features:[{wx:ox+lx,wz:oz+lz,radius:rad,kind:v2CellRng(sd,wcx,wcz,4)&3}]};
+  }
+  _v2CellCache.set(key,desc);
+  if(_v2CellCache.size>V2_CELL_CACHE_MAX)_v2CellCache.delete(_v2CellCache.keys().next().value);
+  return desc;
+}
+function v2GetCellsForChunk(seed,cx,cz,worldW){
+  const sd=seed===undefined?42:seed|0,ww=worldW||640;
+  const midX=Math.floor((v2Mod(cx*V2_SEC_SZ,ww)+16)/V2_CELL_SZ);
+  const midZ=Math.floor((v2Mod(cz*V2_SEC_SZ,ww)+16)/V2_CELL_SZ);
+  const out=[];
+  for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+    const d=v2GetCellDesc(sd,midX+dx,midZ+dz,ww);
+    if(d.active)out.push(d);
+  }
+  return out;
+}
+function v2GetStructCellDesc(seed,sx,sz,worldW){
+  const sd=seed===undefined?42:seed|0,ww=worldW||1024;
+  if(ww%V2_STRUCT_SZ!==0)return{sx:0,sz:0,active:false,cx:0,cz:0,halfW:0,halfD:0,minX:0,maxX:0,minZ:0,maxZ:0};
+  const nAxis=Math.trunc(ww/V2_STRUCT_SZ);
+  const wsx=v2Mod(sx|0,nAxis),wsz=v2Mod(sz|0,nAxis);
+  const key=sd+':'+ww+':'+wsx+':'+wsz;
+  const hit=_v2StructCache.get(key);
+  if(hit){_v2StructCache.delete(key);_v2StructCache.set(key,hit);return hit;}
+  // Roll chance first (~35% active)
+  const roll=v2Hash2(sd,wsx,wsz,5003);
+  const active=roll<22938;
+  let desc;
+  if(!active){
+    desc={sx:wsx,sz:wsz,active:false,cx:0,cz:0,halfW:0,halfD:0,minX:0,maxX:0,minZ:0,maxZ:0};
+  }else{
+    const ox=wsx*V2_STRUCT_SZ,oz=wsz*V2_STRUCT_SZ;
+    const innerSpan=V2_STRUCT_SZ-V2_STRUCT_MARGIN*2; // 212 blocks
+    const cx=ox+V2_STRUCT_MARGIN+(v2Hash2(sd,wsx,wsz,5009)%innerSpan);
+    const cz=oz+V2_STRUCT_MARGIN+(v2Hash2(sd,wsx,wsz,5011)%innerSpan);
+    const halfW=60+(v2Hash2(sd,wsx,wsz,5021)%91); // up to 150 -> footprint <= 300x300
+    const halfD=60+(v2Hash2(sd,wsx,wsz,5023)%91);
+    desc={sx:wsx,sz:wsz,active:true,cx,cz,halfW,halfD,minX:cx-halfW,maxX:cx+halfW,minZ:cz-halfD,maxZ:cz+halfD};
+  }
+  _v2StructCache.set(key,desc);
+  if(_v2StructCache.size>V2_STRUCT_CACHE_MAX)_v2StructCache.delete(_v2StructCache.keys().next().value);
+  return desc;
+}
+function v2GetStructForChunk(seed,cx,cz,worldW){
+  const ww=worldW||1024;
+  if(ww%V2_STRUCT_SZ!==0)return null;
+  const wx=v2Mod(cx*V2_SEC_SZ,ww),wz=v2Mod(cz*V2_SEC_SZ,ww);
+  const d=v2GetStructCellDesc(seed,Math.floor(wx/V2_STRUCT_SZ),Math.floor(wz/V2_STRUCT_SZ),ww);
+  return d.active?d:null;
+}
 // ==ENDV2GEN==
 // ---------- 32x32 block textures (procedural, 4x4 atlas) ----------
 const TS=32,AT=8;

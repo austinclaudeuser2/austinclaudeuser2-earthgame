@@ -20,7 +20,7 @@ console.log('Math scan PASSED (' + mathCalls.length + ' Math calls, all allowed;
 
 // 3. Evaluate V2GEN with WRAP helpers
 const mWrap = html.match(/\/\/ ==WRAP==([\s\S]*?)\/\/ ==ENDWRAP==/);
-const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook, v2GetRiverWaterLevel, V2_RIVER_STILL_MODE, v2GetSurfaceMaterial, v2FillTileSurface, V2_ZB, V2_WL, V2_H, V2_NSY, v2ColGetBlock, v2ColSetBlock, generateColumn };');
+const fn = new Function((mWrap ? mWrap[1] : '') + '\n' + v2Code + '\nreturn { DMATH_MODE, FP_ONE, fpMul64, fpFade, fpLerp, dSin, dCos, dAtan2, dExp, dLog, dPow, v2Hash2, v2Noise2, v2Noise3, v2Fbm2, v2Fbm2EarlyOut, v2Ridged2, v2Spline, v2OctavesForStep, v2DomainWarp, v2ShapeSample, v2ShapeHeight, V2_BIOME_TABLE, v2GetBiomeFromShape, getBiome, v2ClearTileCache, v2GetRawTile, getRawHeight, V2_HEIGHT_HOOK_ORDER, V2_HEIGHT_HOOKS, getTerrainHeight, V2_RIVER_WIDTH_Q16, v2RiverField, v2RiverDepth, v2RiverHeightHook, v2GetRiverWaterLevel, V2_RIVER_STILL_MODE, v2GetSurfaceMaterial, v2FillTileSurface, V2_ZB, V2_WL, V2_H, V2_NSY, v2ColGetBlock, v2ColSetBlock, generateColumn, V2_CELL_SZ, V2_STRUCT_SZ, v2GetCellDesc, v2GetCellsForChunk, v2GetStructCellDesc, v2GetStructForChunk };');
 const D = fn();
 
 // Step 28 checks
@@ -335,5 +335,39 @@ if (process.argv.includes('--fp')) {
   const pW = D.generateColumn(640, 0, { W: 20480, H: 384, seed: 42 });
   if (hashCol(p0) !== hashCol(pW)) throw new Error('Step 39 20,480 seam mismatch');
   console.log('Step 39 PASSED (ZB=' + D.V2_ZB + ', H=' + D.V2_H + ', bottomEmpty=true, seamDiffs=0, orderDiffs=0, fp640_c0=' + hashCol(c0).toString(16).padStart(8, '0') + ', fp20k_c0=' + hashCol(p0).toString(16).padStart(8, '0') + ')');
+}
+
+// Step 40: Macro-cell (128) & structure grid (512) LRU descriptors, border & seam lookup
+{
+  // Wrap equality for macro cells
+  const a = D.v2GetCellDesc(42, 0, 0, 640);
+  const b = D.v2GetCellDesc(42, 5, 5, 640);
+  if (a !== b) throw new Error('Step 40 cell wrap cache mismatch');
+  // Find an active macro cell on 640 and verify chunk lookup from adjacent chunk (even across seam) finds it
+  let activeCell = null;
+  for (let cz = 0; cz < 5 && !activeCell; cz++) for (let cx = 0; cx < 5 && !activeCell; cx++) {
+    const d = D.v2GetCellDesc(42, cx, cz, 640);
+    if (d.active) activeCell = d;
+  }
+  if (!activeCell) throw new Error('Step 40 no active cell found on 640');
+  const nbChunk = D.v2GetCellsForChunk(42, activeCell.cellX * 4 - 1, activeCell.cellZ * 4, 640);
+  if (!nbChunk.some(d => d.cellX === activeCell.cellX && d.cellZ === activeCell.cellZ)) {
+    throw new Error('Step 40 neighbour chunk missed active cell across border/seam');
+  }
+  // Structure grid 512: verify zero footprints cross their cell edge across 20,480
+  let sCount = 0, edgeViol = 0;
+  for (let sz = 0; sz < 40; sz++) for (let sx = 0; sx < 40; sx++) {
+    const d = D.v2GetStructCellDesc(42, sx, sz, 20480);
+    if (!d.active) continue;
+    sCount++;
+    const ox = sx * 512, oz = sz * 512;
+    if (d.minX < ox || d.maxX > ox + 512 || d.minZ < oz || d.maxZ > oz + 512) edgeViol++;
+  }
+  if (edgeViol !== 0 || sCount === 0) throw new Error('Step 40 struct failed: count=' + sCount + ' edgeViol=' + edgeViol);
+  // Wrapped lookup on 1024 preset
+  if (D.v2GetStructForChunk(42, 0, 0, 1024) !== D.v2GetStructForChunk(42, 32, 32, 1024)) {
+    throw new Error('Step 40 struct wrap lookup mismatch');
+  }
+  console.log('Step 40 PASSED (cellWrapOk=true, activeCellFoundFromNb=true, structCount20k=' + sCount + ', edgeViol=0)');
 }
 
