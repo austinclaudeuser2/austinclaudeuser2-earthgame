@@ -73,10 +73,10 @@
   <a class="back" href="Foundry.html">← Back to Foundry.html</a>
 </div>
 <div id="controls">
-  <label class="ctl-slider">QEF <input id="qefSlider" type="range" min="0" max="1" step="0.05" value="0.35"> <span id="qefVal">0.35</span></label>
+  <label class="ctl-slider">QEF <input id="qefSlider" type="range" min="0" max="1" step="0.05" value="0"> <span id="qefVal">0.00</span></label>
   <button id="btnTap" class="on">Tap: Mine</button>
-  <button id="btnShade" class="on">Smooth</button>
-  <button id="btnMode" class="on">QEF: On</button>
+  <button id="btnShade">Flat</button>
+  <button id="btnMode">Mass-Pt</button>
   <button id="btnWire">Wire</button>
   <button id="btnHybrid" class="on">Blocks</button>
   <button id="btnSeed">Seed</button>
@@ -106,9 +106,9 @@ const CX = GX + 1, CY = GY + 1, CZ = GZ + 1;
 const WATER_Y = 7.6;
 
 let seed = 42;
-let useSharpQEF = true;
-let smoothShading = true;
-let qefSharpness = 0.35; // 0 = pure mass point, 0.35 = smooth QEF (default), 1.0 = crisp QEF
+let useSharpQEF = false; // Mass-Point (Surface Nets) default — identical to QEF=0 and ~2x faster
+let smoothShading = false; // Flat shading default — crisp facets, not blurry
+let qefSharpness = 0.0;
 let showWire = false;
 let showHybrid = true;
 

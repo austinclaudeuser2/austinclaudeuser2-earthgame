@@ -9,10 +9,10 @@ Status: **Approved architectural pivot at Step 41** (before replacing the live `
 
 | Decision | Choice | Rationale |
 |---|---|---|
-| **Scope** | **Hybrid** | Natural terrain and caves use Dual Contouring (DC). Player-built machines, structures, and trees remain on the discrete blocky grid so industrial building stays crisp and grid-aligned. |
-| **Visual Style** | **Sharp-feature Dual Contouring (QEF)** | Minimizes a Quadratic Error Function (QEF) per sign-changing cell from edge zero-crossing positions and surface normals, preserving crisp cliffs, ledges, and flat plateaus while curving naturally across hills and caverns. |
-| **Editing Model** | **Discrete cell mining/placing** | Left-click removes and right-click places at discrete `1×1×1` grid cells. Editing a cell updates the local density values and re-contours the affected `2×2×2` neighborhood (plus cross-section neighbors at section borders). |
-| **Rollout Strategy** | **Spec + Prototype first** | Keep Steps 1–41 passing untouched until the standalone Dual Contouring prototype (`Foundry_DC_Prototype.html`) is verified for look, sharpness, seam continuity, editing speed, and mobile/iPhone frame budget. |
+| **Scope** | **Hybrid** | Natural terrain and caves use Dual Contouring (DC). Player-built blocks, machines, structures, and trees use the discrete blocky voxel grid (bitmask greedy mesher) so builds have exact straight 90° corners. |
+| **Vertex Placement** | **Mass-Point DC (Surface Nets) — Flat Shaded** | Playtest showed `QEF = 0` with flat shading looked best (smooth normals felt blurry). Mathematically `QEF = 0` is identical to Mass-Point, so skipping the QEF solver avoids per-edge normal sampling and 3×3 matrix inversion (~2× faster on mobile/iPhone). QEF remains an optional toggle only if sharp corners are ever needed inside sculpted natural terrain. |
+| **Editing Model** | **Discrete cell mining/placing + Voxel Building** | Left-click mines/alters natural terrain cells and re-contours the local `2×2×2` neighborhood. Placing player-built blocks/machines writes to the crisp discrete voxel grid with straight 90° corners. |
+| **Rollout Strategy** | **Spec + Prototype first** | Prototype verified in `Foundry_DC_Prototype.html`; next step is integrating the fast Mass-Point DC mesher alongside the blocky grid mesher in `Foundry.html`. |
 
 ---
 
