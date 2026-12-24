@@ -2,6 +2,8 @@
 
 Last updated: 2026-12-23
 
+> **Architectural Pivot (Approved at Step 41):** Terrain and caves are pivoting to **Hybrid Sharp-Feature Dual Contouring (QEF)** with discrete `1×1×1` cell mining/placing (while keeping blocky grids for trees, structures, and player-built machines). See [DUAL_CONTOURING_PLAN.md](DUAL_CONTOURING_PLAN.md) and the standalone prototype [Foundry_DC_Prototype.html](Foundry_DC_Prototype.html).
+
 ## Completed Steps (Verified in Headless Edge)
 
 ### Step 12: Chunk storage (DONE)
