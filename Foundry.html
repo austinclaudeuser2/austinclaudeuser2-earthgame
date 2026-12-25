@@ -2237,9 +2237,21 @@ function markSec(set,x,y,z){
   set.add(sec);
   const lx=loc>>SB2,lz=(loc>>SB)&SM,ly=loc&SM;
   const pad=USE_DC_TERRAIN?1:0;
-  if(lx<=pad)set.add(nbSec(sec,loc,1));else if(lx>=SM-pad)set.add(nbSec(sec,loc,0));
-  if(lz<=pad)set.add(nbSec(sec,loc,5));else if(lz>=SM-pad)set.add(nbSec(sec,loc,4));
-  if(ly<=pad&&wy>0)set.add(nbSec(sec,loc,3));else if(ly>=SM-pad&&wy+1<H)set.add(nbSec(sec,loc,2));
+  const xM=lx<=pad,xP=lx>=SM-pad,zM=lz<=pad,zP=lz>=SM-pad;
+  const yM=ly<=pad&&wy>0,yP=ly>=SM-pad&&wy+1<H;
+  if(xM)set.add(nbSec(sec,loc,1));else if(xP)set.add(nbSec(sec,loc,0));
+  if(zM)set.add(nbSec(sec,loc,5));else if(zP)set.add(nbSec(sec,loc,4));
+  if(yM)set.add(nbSec(sec,loc,3));else if(yP)set.add(nbSec(sec,loc,2));
+  if(USE_DC_TERRAIN){
+    const sx=sec%NSX,r=(sec/NSX)|0,sz=r%NSZ,sy=(r/NSZ)|0;
+    const xs=xM?[wrap(sx-1,NSX)]:(xP?[wrap(sx+1,NSX)]:[]);
+    const zs=zM?[wrap(sz-1,NSZ)]:(zP?[wrap(sz+1,NSZ)]:[]);
+    const ys=yM?[sy-1]:(yP?[sy+1]:[]);
+    for(const nx of xs)for(const nz of zs)set.add((sy*NSZ+nz)*NSX+nx);
+    for(const nx of xs)for(const ny of ys)set.add((ny*NSZ+sz)*NSX+nx);
+    for(const nz of zs)for(const ny of ys)set.add((ny*NSZ+nz)*NSX+sx);
+    for(const nx of xs)for(const nz of zs)for(const ny of ys)set.add((ny*NSZ+nz)*NSX+nx);
+  }
 }
 const markS=(x,y,z)=>{markSec(dirtyS,x,y,z);if(caveMode)markSec(dirtyC,x,y,z);};
 const markL=(x,y,z)=>{markSec(dirtyL,x,y,z);if(caveMode)markSec(dirtyC,x,y,z);};
@@ -3870,8 +3882,49 @@ function _dcStepHoriz(nx,nz,py,dHoriz){
   return gy;
 }
 function colH(x,z){x=Math.floor(x);z=Math.floor(z);if(!WRAP_OPEN&&(x<0||z<0||x>=W||z>=W))return 0;return getHM(x,z)}
-// voxel ray from the crosshair; skips air and liquids
-function raycast(maxD){const cp=Math.cos(pitch);return castBlock(pos.x,pos.y+1.62,pos.z,-Math.sin(yaw)*cp,Math.sin(pitch),-Math.cos(yaw)*cp,maxD);}
+// DC-4: hybrid raycast (exact cube hits for blocky trees/builds, contoured density ray-march for smooth DC hills)
+function raycast(maxD){
+  const cp=Math.cos(pitch),dx=-Math.sin(yaw)*cp,dy=Math.sin(pitch),dz=-Math.cos(yaw)*cp;
+  const ox=pos.x,oy=pos.y+1.62,oz=pos.z;
+  if(!USE_DC_TERRAIN)return castBlock(ox,oy,oz,dx,dy,dz,maxD);
+  const step=0.14;
+  let prevX=Math.floor(ox),prevY=Math.floor(oy),prevZ=Math.floor(oz);
+  for(let t=step;t<=maxD;t+=step){
+    const rx=ox+dx*t,ry=oy+dy*t,rz=oz+dz*t;
+    const wx=WRAP_OPEN?wrap(Math.floor(rx),W):Math.floor(rx);
+    const wy=Math.floor(ry);
+    const wz=WRAP_OPEN?wrap(Math.floor(rz),W):Math.floor(rz);
+    if(wy<0||wy>=H)continue;
+    if(!WRAP_OPEN&&(wx<0||wx>=W||wz<0||wz>=W))return null;
+    if(solidBlocky(wx,wy,wz)){
+      return{x:wx,y:wy,z:wz,px:prevX,py:prevY,pz:prevZ};
+    }
+    if(dcDensityAt(rx,ry,rz)>0){
+      // Binary refine to exact DC zero-isosurface crossing
+      let lo=t-step,hi=t;
+      for(let i=0;i<5;i++){
+        const mid=(lo+hi)*0.5;
+        if(dcDensityAt(ox+dx*mid,oy+dy*mid,oz+dz*mid)>0)hi=mid;else lo=mid;
+      }
+      // Step slightly past surface to grab the actual solid cell under the crosshair
+      for(const eps of [0.15,0.45,0.75]){
+        const hx=ox+dx*(hi+eps),hy=oy+dy*(hi+eps),hz=oz+dz*(hi+eps);
+        const cx=WRAP_OPEN?wrap(Math.floor(hx),W):Math.floor(hx);
+        const cy=Math.floor(hy);
+        const cz=WRAP_OPEN?wrap(Math.floor(hz),W):Math.floor(hz);
+        if(cy>=0&&cy<H&&solid(cx,cy,cz)){
+          const px=WRAP_OPEN?wrap(Math.floor(ox+dx*lo),W):Math.floor(ox+dx*lo);
+          const py=Math.floor(oy+dy*lo);
+          const pz=WRAP_OPEN?wrap(Math.floor(oz+dz*lo),W):Math.floor(oz+dz*lo);
+          return{x:cx,y:cy,z:cz,px,py,pz};
+        }
+      }
+      return null;
+    }
+    prevX=wx;prevY=wy;prevZ=wz;
+  }
+  return null;
+}
 function breakAt(x,y,z){
   if(!isLoaded(x,y,z))return;const s=secOf(x,y,z),l=locOf(x,y,z),id=getBlockK(s,l);if(y<=0||!IS_SOLID[id])return;
   if(!pendingEditT)pendingEditT=performance.now();

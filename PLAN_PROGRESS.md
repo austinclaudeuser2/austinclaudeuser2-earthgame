@@ -265,3 +265,8 @@ Last updated: 2026-12-23
 - Kept flat-shaded facet lighting (`dFdx`/`dFdy`) and subtle per-vertex brightness jitter blending.
 - **Verification Results (Node)**: Syntax OK (`232,255 chars`), all 5 DC-3 invariant checks passed.
 
+### DC-4: Contoured Aiming, Mining & Border Padding (DONE)
+- Updated `raycast(maxD)` in `Foundry.html` to ray-march the continuous DC density surface (`dcDensityAt`, 5-step binary refinement) alongside exact discrete cube hits (`solidBlocky`) for trees and `_placedBlocky` player builds, preserving `castBlock()` under `?nodc`.
+- Updated `markSec()` to mark diagonal edge/corner neighbor sections (wrapped across `X/Z` world seams) when editing within `pad = 1` of multiple section borders under `USE_DC_TERRAIN`, preventing corner cracks during border mining.
+- **Verification Results (Node)**: Syntax OK (`234,544 chars`), all 4 DC-4 invariant checks passed.
+
