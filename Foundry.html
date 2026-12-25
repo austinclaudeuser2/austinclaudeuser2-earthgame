@@ -2842,6 +2842,8 @@ function setTimeOfDay(t){
   const wr=0.95,wg=0.56,wb=0.34;
   const fr=nr+(dr-nr)*day,fg=ng+(dg-ng)*day,fb=nb+(db-nb)*day;
   SUN_CLOCK.fogColor.setRGB(fr+(wr-fr)*dusk*0.6,fg+(wg-fg)*dusk*0.6,fb+(wb-fb)*dusk*0.6);
+  if(typeof _dcSun!=='undefined'&&_dcSun){_dcSun.position.copy(SUN_CLOCK.sunDir).multiplyScalar(80);_dcSun.color.copy(SUN_CLOCK.sunColor);_dcSun.intensity=0.2+0.95*day;}
+  if(typeof _dcHemi!=='undefined'&&_dcHemi){_dcHemi.color.copy(SUN_CLOCK.skyColor);_dcHemi.intensity=0.35+0.45*day;}
   if(typeof SHADOW_STATE!=='undefined')SHADOW_STATE.dirty=true;
   if(typeof window!=='undefined')window.SUN_CLOCK=SUN_CLOCK;
   return SUN_CLOCK;
@@ -2975,7 +2977,7 @@ function renderShadowMap(){
   for(const [m,mat] of savedVis)m.material=mat;
   for(const [m,mat] of savedCut)m.material=mat;
   if(MAT){
-    for(const k of ['solid','solidSlab','solidShared']){
+    for(const k of ['solid','solidSlab','solidShared','dc']){
       const u=MAT[k]&&MAT[k].uniforms;
       if(u&&u.uShadowMap){u.uShadowMap.value=SHADOW_STATE.depthTex;u.uShadowMat.value.copy(SHADOW_STATE.mat);u.uShadowEnabled.value=1.0;}
     }
@@ -3305,6 +3307,118 @@ function _dcTileRgb(bid,topBias){
   if(avg)return[avg[0]/255,avg[1]/255,avg[2]/255];
   return[0.5,0.5,0.5];
 }
+function _dcSampleLight(wx,wy,wz){
+  let sky=0,blk=0;
+  for(let dy=0;dy<=1;dy++){
+    const yy=wy+dy;if(yy<0)continue;
+    if(yy>=H){sky=15;continue;}
+    for(let dz=0;dz<=1;dz++){
+      const zz=wrap(wz+dz,W);
+      for(let dx=0;dx<=1;dx++){
+        const xx=wrap(wx+dx,W);
+        const s=secOf(xx,yy,zz),l=locOf(xx,yy,zz);
+        if(IS_SOLID[getBlockK(s,l)]===1)continue;
+        const sv=getSkyK(s,l),bv=getBlkK(s,l);
+        if(sv>sky)sky=sv;
+        if(bv>blk)blk=bv;
+      }
+    }
+  }
+  return[sky/15,blk/15];
+}
+function makeDCMaterial(){
+  return new THREE.ShaderMaterial({
+    glslVersion:THREE.GLSL3,
+    uniforms:{
+      uFogNear:{value:50},
+      uFogFar:{value:130},
+      uSunDir:SUN_UNIFORMS.uSunDir,
+      uSunColor:SUN_UNIFORMS.uSunColor,
+      uSkyColor:SUN_UNIFORMS.uSkyColor,
+      uMoonColor:SUN_UNIFORMS.uMoonColor,
+      uBlkColor:SUN_UNIFORMS.uBlkColor,
+      uFogColor:SUN_UNIFORMS.uFogColor,
+      uSunVis:SUN_UNIFORMS.uSunVis,
+      uShadowMap:{value:SHADOW_STATE.depthTex},
+      uShadowMat:{value:new THREE.Matrix4()},
+      uShadowEnabled:{value:0.0},
+      uShadowRange:{value:SHADOW_RANGE},
+      uFarSunVis:{value:1.0}
+    },
+    vertexShader:`
+      attribute vec3 color;
+      attribute vec2 aLight;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      out vec3 vCol;
+      out vec2 vLight;
+      out float vFog;
+      out vec3 vWorldPos;
+      void main(){
+        vCol=color;
+        vLight=aLight;
+        vec4 wp=modelMatrix*vec4(position,1.0);
+        vWorldPos=wp.xyz;
+        vec4 mv=viewMatrix*wp;
+        vFog=clamp((-mv.z-uFogNear)/max(0.001,uFogFar-uFogNear),0.0,1.0);
+        gl_Position=projectionMatrix*mv;
+      }
+    `,
+    fragmentShader:`
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uSkyColor;
+      uniform vec3 uMoonColor;
+      uniform vec3 uBlkColor;
+      uniform vec3 uFogColor;
+      uniform float uSunVis;
+      uniform sampler2D uShadowMap;
+      uniform mat4 uShadowMat;
+      uniform float uShadowEnabled;
+      uniform float uShadowRange;
+      uniform float uFarSunVis;
+      in vec3 vCol;
+      in vec2 vLight;
+      in float vFog;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+      void main(){
+        vec3 n=normalize(cross(dFdx(vWorldPos),dFdy(vWorldPos)));
+        vec3 albedo=pow(max(vCol,0.0),vec3(2.2));
+        float vSky=vLight.x;
+        float vBlk=vLight.y;
+        float ndl=max(dot(n,uSunDir),0.0);
+        float shVis=uSunVis;
+        if(uShadowEnabled>0.5&&ndl>0.0&&vSky>0.0){
+          float hFade=smoothstep(0.02,0.14,uSunDir.y);
+          float dXZ=length(vWorldPos.xz);
+          float edgeBlend=smoothstep(uShadowRange-10.0,uShadowRange,dXZ);
+          vec4 sc=uShadowMat*vec4(vWorldPos,1.0);
+          float nearVis=1.0;
+          if(sc.x>0.0&&sc.x<1.0&&sc.y>0.0&&sc.y<1.0&&sc.z>0.0&&sc.z<1.0){
+            float bias=max(0.0018,0.0045*(1.0-ndl));
+            float texel=1.0/1024.0;
+            float sum=0.0;
+            for(int dy=0;dy<=1;dy++)for(int dx=0;dx<=1;dx++){
+              float d=texture(uShadowMap,sc.xy+(vec2(float(dx),float(dy))-0.5)*texel).r;
+              sum+=(sc.z-bias<=d)?1.0:0.0;
+            }
+            nearVis=sum*0.25;
+          }
+          int sbx=int(gl_FragCoord.x)&3,sby=int(gl_FragCoord.y)&3;
+          float sbayer=float(((sbx^sby)*3+sby*2)&15)/16.0;
+          shVis=mix(nearVis,uFarSunVis,step(sbayer,edgeBlend))*hFade;
+        }
+        vec3 direct=uSunColor*ndl*shVis*vSky;
+        float night=1.0-clamp(uSunDir.y*3.0,0.0,1.0);
+        vec3 ambient=uSkyColor*vSky+uMoonColor*night*vSky+uBlkColor*vBlk;
+        vec3 lit=albedo*(direct+ambient+vec3(0.004));
+        vec3 srgb=pow(max(lit,0.0),vec3(1.0/2.2));
+        fragColor=vec4(mix(srgb,uFogColor,vFog),1.0);
+      }
+    `
+  });
+}
 function buildDCSection(sec){
   if(!USE_DC_TERRAIN||!SECS)return null;
   const sx=sec%NSX,r=(sec/NSX)|0,sz=r%NSZ,sy=(r/NSZ)|0,x0=sx<<SB,y0=sy<<SB,z0=sz<<SB;
@@ -3358,7 +3472,7 @@ function buildDCSection(sec){
 
   // 3. Place one Mass-Point dual vertex per sign-changing cell in [-1..31] (33^3)
   _dcIdx.fill(-1);
-  const vPos=[],vCol=[];
+  const vPos=[],vCol=[],vLight=[];
   const gs2=_DC_GS*_DC_GS;
   let vCount=0;
   for(let cy=0;cy<_DC_GS;cy++){
@@ -3402,6 +3516,8 @@ function buildDCSection(sec){
         const rgb=_dcTileRgb(bid,topLike);
         const j=0.95+0.10*hash2(x0+cx,z0+cz,seedV+y0+cy);
         vCol.push(Math.min(1,rgb[0]*j),Math.min(1,rgb[1]*j),Math.min(1,rgb[2]*j));
+        const lt=_dcSampleLight(x0+cx-1,y0+cy-1,z0+cz-1);
+        vLight.push(lt[0],lt[1]);
       }
     }
   }
@@ -3432,6 +3548,7 @@ function buildDCSection(sec){
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(vPos,3));
   g.setAttribute('color',new THREE.Float32BufferAttribute(vCol,3));
+  g.setAttribute('aLight',new THREE.Float32BufferAttribute(vLight,2));
   g.setIndex(idxArr);
   g.computeVertexNormals();
   g.boundingSphere=new THREE.Sphere(new THREE.Vector3(16,16,16),30);
@@ -3621,7 +3738,7 @@ function buildWorld(){
   MAT={solid:makePackedSolidMaterial(texArr,true,false),
     solidSlab:makePackedSolidMaterial(texArr,true,true),
     solidShared:makePackedSolidMaterial(texArr,false,false),
-    dc:new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.9,metalness:0.0,flatShading:true}),
+    dc:makeDCMaterial(),
     water:new THREE.MeshBasicMaterial({vertexColors:true,map:tex,transparent:true,opacity:.62,side:THREE.DoubleSide,depthWrite:false}),
     oil:new THREE.MeshBasicMaterial({vertexColors:true,map:tex,transparent:true,opacity:.94,side:THREE.DoubleSide,depthWrite:false})};
   _hasMultiDraw=!!(renderer&&renderer.getContext().getExtension('WEBGL_multi_draw'));
@@ -3761,6 +3878,7 @@ function update(dt){
     scene.background.copy(CAVEBG);scene.fog.color.copy(CAVEBG);scene.fog.near=30;scene.fog.far=150;
     if(MAT&&MAT.solid){MAT.solid.uniforms.uFogColor.value.copy(CAVEBG);MAT.solid.uniforms.uFogNear.value=30;MAT.solid.uniforms.uFogFar.value=150;}
     if(MAT&&MAT.solidSlab){MAT.solidSlab.uniforms.uFogColor.value.copy(CAVEBG);MAT.solidSlab.uniforms.uFogNear.value=30;MAT.solidSlab.uniforms.uFogFar.value=150;}
+    if(MAT&&MAT.dc){MAT.dc.uniforms.uFogColor.value.copy(CAVEBG);MAT.dc.uniforms.uFogNear.value=30;MAT.dc.uniforms.uFogFar.value=150;}
     if(headFluid){headFluid=0;$('wet').style.display='none';}
     return;
   }
@@ -3850,6 +3968,7 @@ function update(dt){
   if(fh){const c=fh===WATER?WATC:OILC;scene.background.copy(c);scene.fog.color.copy(c);scene.fog.near=fh===17?1:.3;scene.fog.far=fh===17?30:6;}
   if(MAT&&MAT.solid){MAT.solid.uniforms.uFogColor.value.copy(scene.fog.color);MAT.solid.uniforms.uFogNear.value=scene.fog.near;MAT.solid.uniforms.uFogFar.value=scene.fog.far;}
   if(MAT&&MAT.solidSlab){MAT.solidSlab.uniforms.uFogColor.value.copy(scene.fog.color);MAT.solidSlab.uniforms.uFogNear.value=scene.fog.near;MAT.solidSlab.uniforms.uFogFar.value=scene.fog.far;MAT.solidSlab.uniforms.uCamY.value=ey;}
+  if(MAT&&MAT.dc){MAT.dc.uniforms.uFogColor.value.copy(scene.fog.color);MAT.dc.uniforms.uFogNear.value=scene.fog.near;MAT.dc.uniforms.uFogFar.value=scene.fog.far;}
   if(fh!==headFluid){headFluid=fh;const w=$('wet');
     if(!fh)w.style.display='none';else{w.style.display='block';w.style.background=fh===17?'rgba(20,70,160,.4)':'rgba(8,4,14,.8)';}}
 }

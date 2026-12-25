@@ -253,3 +253,9 @@ Last updated: 2026-12-23
   - `node test_v2gen.js --fp`: PASSED (Steps 28–41 untouched, `111` allowed `Math.*`, `0` banned, `0` `**`).
   - DC-1 physics suite (6/6 PASSED): gentle hill climb (`6.125 -> 11.931`, no jump), 45° 1-by-1 DC hill climb (`14.6 -> 19.109`, no jump), sheer 3-block cliff stop (`x < 30`), `_placedBlocky` 1-block wall stop (`x < 22`), downhill grounded snap (`maxStepDrop: 0.044`), low cave ceiling block (`x < 22.5`).
 
+### DC-2: DC Lighting, Shadows & Cave Darkness (DONE)
+- Replaced untuned `MeshStandardMaterial` on `MAT.dc` with custom GLSL3 `makeDCMaterial()` sharing `SUN_UNIFORMS`, `SHADOW_STATE` 2×2 PCF shadows (dithered handover + horizon fade), linear-space lighting, and flat-shaded facet normals via `dFdx`/`dFdy`.
+- Added `_dcSampleLight()` to sample max Step 18 sky/block light from surrounding air cells into per-vertex `aLight` (`sky/15`, `blk/15`) so enclosed caves are dark inside while surface hills receive full daylight.
+- Synced `MAT.dc` fog uniforms (`uFogColor`, `uFogNear`, `uFogFar`) in both `caveMode` and normal/underwater paths inside `update()`, synced `dc` shadow uniforms in `renderShadowMap()`, and synced fallback `_dcSun`/`_dcHemi` lights inside `setTimeOfDay()`.
+- **Verification Results (Node)**: Syntax OK (`231,064 chars`), all 7 DC-2 invariant checks passed.
+
