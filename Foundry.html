@@ -2228,6 +2228,9 @@ const pending=new PairMap(4096);   // key -> the tick it is due
 const dirtyS=new Set(),dirtyL=new Set(),dirtyC=new Set(),editS=new Set(),editL=new Set(),editC=new Set();
 const USE_DC_TERRAIN=!(typeof location!=='undefined'&&/[?&]nodc\b/.test(location.search));
 const _placedBlocky=new Set(); // sec*32768+loc for player-placed straight-corner voxels
+const _placedBlockySec=new Map(); // sec -> count of placed blocky voxels (fixes global early-out bug)
+function _pbInc(s){_placedBlockySec.set(s,(_placedBlockySec.get(s)||0)+1);}
+function _pbDec(s){const c=_placedBlockySec.get(s)||0;if(c<=1)_placedBlockySec.delete(s);else _placedBlockySec.set(s,c-1);}
 let DC=[]; // Per-section Mass-Point Dual Contouring terrain meshes
 let caveMode=false,oreXray=true,CS=[],CL=[],pendingEditT=0;   // cave x-ray mode / ore dots on-off / cave-only meshes / edit-to-visible latency timer
 function markSec(set,x,y,z){
@@ -3452,22 +3455,40 @@ function makeDCMaterial(tex){
     `
   });
 }
+// DC-5: preallocated typed scratch buffers for zero-GC chunk rebuilds
+let _dcCapV=8192,_dcCapI=49152;
+let _dcVPos=new Float32Array(_dcCapV*3),_dcVCol=new Float32Array(_dcCapV*3);
+let _dcVLight=new Float32Array(_dcCapV*2),_dcVTile=new Float32Array(_dcCapV*2);
+let _dcIdxArr=new Uint32Array(_dcCapI);
+function _dcGrowV(){
+  const nc=_dcCapV*2;
+  const p=new Float32Array(nc*3);p.set(_dcVPos);_dcVPos=p;
+  const c=new Float32Array(nc*3);c.set(_dcVCol);_dcVCol=c;
+  const l=new Float32Array(nc*2);l.set(_dcVLight);_dcVLight=l;
+  const t=new Float32Array(nc*2);t.set(_dcVTile);_dcVTile=t;
+  _dcCapV=nc;
+}
+function _dcGrowI(){
+  const nc=_dcCapI*2;
+  const a=new Uint32Array(nc);a.set(_dcIdxArr);_dcIdxArr=a;
+  _dcCapI=nc;
+}
 function buildDCSection(sec){
   if(!USE_DC_TERRAIN||!SECS)return null;
   const sx=sec%NSX,r=(sec/NSX)|0,sz=r%NSZ,sy=(r/NSZ)|0,x0=sx<<SB,y0=sy<<SB,z0=sz<<SB;
-  // Quick uniform early-out: skip if this section and all 6 face neighbors are uniform air or uniform DC terrain
+  // Quick uniform early-out: skip if this section and all 6 face neighbors are uniform air or uniform DC terrain with no placed blocky voxels
   const s=SECS[sec];
   const sKind=s.kind,sUni=s.uni;
   const uniformAir=sKind===0;
-  const uniformTerr=sKind===1&&IS_DC_TERRAIN[sUni]===1&&_placedBlocky.size===0;
+  const uniformTerr=sKind===1&&IS_DC_TERRAIN[sUni]===1&&!_placedBlockySec.has(sec);
   if(uniformAir||uniformTerr){
-    const nXM=SECS[(sy*NSZ+sz)*NSX+wrap(sx-1,NSX)],nXP=SECS[(sy*NSZ+sz)*NSX+wrap(sx+1,NSX)];
-    const nZM=SECS[(sy*NSZ+wrap(sz-1,NSZ))*NSX+sx],nZP=SECS[(sy*NSZ+wrap(sz+1,NSZ))*NSX+sx];
-    const nYM=sy>0?SECS[((sy-1)*NSZ+sz)*NSX+sx]:null,nYP=sy+1<NSY?SECS[((sy+1)*NSZ+sz)*NSX+sx]:null;
-    const sameAir=n=>n&&n.kind===0;
-    const sameTer=n=>n&&n.kind===1&&IS_DC_TERRAIN[n.uni]===1;
-    if(uniformAir&&sameAir(nXM)&&sameAir(nXP)&&sameAir(nZM)&&sameAir(nZP)&&sameAir(nYM)&&(!nYP||sameAir(nYP)))return null;
-    if(uniformTerr&&sameTer(nXM)&&sameTer(nXP)&&sameTer(nZM)&&sameTer(nZP)&&(!nYM||sameTer(nYM))&&sameTer(nYP))return null;
+    const ixXM=(sy*NSZ+sz)*NSX+wrap(sx-1,NSX),ixXP=(sy*NSZ+sz)*NSX+wrap(sx+1,NSX);
+    const ixZM=(sy*NSZ+wrap(sz-1,NSZ))*NSX+sx,ixZP=(sy*NSZ+wrap(sz+1,NSZ))*NSX+sx;
+    const ixYM=sy>0?((sy-1)*NSZ+sz)*NSX+sx:-1,ixYP=sy+1<NSY?((sy+1)*NSZ+sz)*NSX+sx:-1;
+    const sameAir=i=>i>=0&&SECS[i]&&SECS[i].kind===0;
+    const sameTer=i=>i>=0&&SECS[i]&&SECS[i].kind===1&&IS_DC_TERRAIN[SECS[i].uni]===1&&!_placedBlockySec.has(i);
+    if(uniformAir&&sameAir(ixXM)&&sameAir(ixXP)&&sameAir(ixZM)&&sameAir(ixZP)&&sameAir(ixYM)&&(ixYP<0||sameAir(ixYP)))return null;
+    if(uniformTerr&&sameTer(ixXM)&&sameTer(ixXP)&&sameTer(ixZM)&&sameTer(ixZP)&&(ixYM<0||sameTer(ixYM))&&sameTer(ixYP))return null;
   }
 
   // 1. Sample 35x35x35 terrain block grid covering [-2..32] in section-local coords
@@ -3505,7 +3526,6 @@ function buildDCSection(sec){
 
   // 3. Place one Mass-Point dual vertex per sign-changing cell in [-1..31] (33^3)
   _dcIdx.fill(-1);
-  const vPos=[],vCol=[],vLight=[],vTile=[];
   const gs2=_DC_GS*_DC_GS;
   let vCount=0;
   for(let cy=0;cy<_DC_GS;cy++){
@@ -3536,36 +3556,44 @@ function buildDCSection(sec){
         }
         if(!ec)continue;
         mx/=ec;my/=ec;mz/=ec;
+        if(vCount>=_dcCapV)_dcGrowV();
         const px=cx-1+mx,py=cy-1+my,pz=cz-1+mz;
-        const ci=yzG+cx;
-        _dcIdx[ci]=vCount++;
+        const ci=yzG+cx,vi=vCount++,v3=vi*3,v2=vi*2;
+        _dcIdx[ci]=vi;
         _dcPos[ci*3]=px;_dcPos[ci*3+1]=py;_dcPos[ci*3+2]=pz;
-        vPos.push(px,py,pz);
+        _dcVPos[v3]=px;_dcVPos[v3+1]=py;_dcVPos[v3+2]=pz;
 
-        // Dominant material color from this cell and its immediate neighbors
+        // Dominant material color & triplanar tile IDs
         let bid=_dcBlk[yzB+cx+1];
         if(!bid)bid=_dcBlk[yzB-bs2+cx+1]||_dcBlk[yzB+cx]||_dcBlk[yzB+cx+2]||_dcBlk[yzB-_DC_BS+cx+1]||_dcBlk[yzB+_DC_BS+cx+1]||STONE;
         const topLike=(d010+d110+d011+d111)<(d000+d100+d001+d101);
         const rgb=_dcTileRgb(bid,topLike);
         const j=0.95+0.10*hash2(x0+cx,z0+cz,seedV+y0+cy);
-        vCol.push(Math.min(1,rgb[0]*j),Math.min(1,rgb[1]*j),Math.min(1,rgb[2]*j));
+        _dcVCol[v3]=Math.min(1,rgb[0]*j);
+        _dcVCol[v3+1]=Math.min(1,rgb[1]*j);
+        _dcVCol[v3+2]=Math.min(1,rgb[2]*j);
         const lt=_dcSampleLight(x0+cx-1,y0+cy-1,z0+cz-1);
-        vLight.push(lt[0],lt[1]);
-        const topTl=TILE[bid*6+2];
-        const sideTl=(bid===GRASS)?TILE[DIRT*6+0]:TILE[bid*6+0];
-        vTile.push(topTl,sideTl);
+        _dcVLight[v2]=lt[0];_dcVLight[v2+1]=lt[1];
+        _dcVTile[v2]=TILE[bid*6+2];
+        _dcVTile[v2+1]=(bid===GRASS)?TILE[DIRT*6+0]:TILE[bid*6+0];
       }
     }
   }
   if(!vCount)return null;
 
   // 4. Emit watertight indexed quads for every edge in [0..31] (cell indices 1..32)
-  const idxArr=[];
+  let iCount=0;
   const emit=(i0,i1,i2,i3,flip)=>{
     const v0=_dcIdx[i0],v1=_dcIdx[i1],v2=_dcIdx[i2],v3=_dcIdx[i3];
     if(v0<0||v1<0||v2<0||v3<0)return;
-    if(flip)idxArr.push(v3,v2,v1,v3,v1,v0);
-    else idxArr.push(v0,v1,v2,v0,v2,v3);
+    if(iCount+6>_dcCapI)_dcGrowI();
+    if(flip){
+      _dcIdxArr[iCount++]=v3;_dcIdxArr[iCount++]=v2;_dcIdxArr[iCount++]=v1;
+      _dcIdxArr[iCount++]=v3;_dcIdxArr[iCount++]=v1;_dcIdxArr[iCount++]=v0;
+    }else{
+      _dcIdxArr[iCount++]=v0;_dcIdxArr[iCount++]=v1;_dcIdxArr[iCount++]=v2;
+      _dcIdxArr[iCount++]=v0;_dcIdxArr[iCount++]=v2;_dcIdxArr[iCount++]=v3;
+    }
   };
   for(let ly=0;ly<SS;ly++){
     const cy=ly+1,yG=cy*gs2,yD=cy*cs2;
@@ -3579,15 +3607,15 @@ function buildDCSection(sec){
       }
     }
   }
-  if(!idxArr.length)return null;
+  if(!iCount)return null;
 
   const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(vPos,3));
-  g.setAttribute('color',new THREE.Float32BufferAttribute(vCol,3));
-  g.setAttribute('aLight',new THREE.Float32BufferAttribute(vLight,2));
-  g.setAttribute('aTile',new THREE.Float32BufferAttribute(vTile,2));
-  g.setIndex(idxArr);
-  g.computeVertexNormals();
+  g.setAttribute('position',new THREE.BufferAttribute(_dcVPos.slice(0,vCount*3),3));
+  g.setAttribute('color',new THREE.BufferAttribute(_dcVCol.slice(0,vCount*3),3));
+  g.setAttribute('aLight',new THREE.BufferAttribute(_dcVLight.slice(0,vCount*2),2));
+  g.setAttribute('aTile',new THREE.BufferAttribute(_dcVTile.slice(0,vCount*2),2));
+  const idxOut=vCount<=65535?new Uint16Array(_dcIdxArr.subarray(0,iCount)):_dcIdxArr.slice(0,iCount);
+  g.setIndex(new THREE.BufferAttribute(idxOut,1));
   g.boundingSphere=new THREE.Sphere(new THREE.Vector3(16,16,16),30);
   const m=new THREE.Mesh(g,MAT.dc);
   m.visible=!caveMode;
@@ -3762,7 +3790,7 @@ function setCave(on){
 }
 function buildWorld(){
   caveMode=false;
-  _placedBlocky.clear();
+  _placedBlocky.clear();_placedBlockySec.clear();
   worldGroup=new THREE.Group();
   const apx=atlasPixels();
   const cvs=document.createElement('canvas');cvs.width=cvs.height=TS*AT;
@@ -3789,7 +3817,7 @@ function buildWorld(){
 function clearWorld(){
   if(!worldGroup)return;scene.remove(worldGroup);
   worldGroup.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});
-  worldGroup=null;outGroup=null;_slabGroup=null;SLABS=[];SEC_SLOT=new Array(NSEC).fill(null);MS=[];ML=[];CS=[];CL=[];CUT=[];DC=[];_placedBlocky.clear();caveMode=false;dirtyC.clear();syncX();
+  worldGroup=null;outGroup=null;_slabGroup=null;SLABS=[];SEC_SLOT=new Array(NSEC).fill(null);MS=[];ML=[];CS=[];CL=[];CUT=[];DC=[];_placedBlocky.clear();_placedBlockySec.clear();caveMode=false;dirtyC.clear();syncX();
 }
 
 // ---------- physics ----------
@@ -3928,7 +3956,7 @@ function raycast(maxD){
 function breakAt(x,y,z){
   if(!isLoaded(x,y,z))return;const s=secOf(x,y,z),l=locOf(x,y,z),id=getBlockK(s,l);if(y<=0||!IS_SOLID[id])return;
   if(!pendingEditT)pendingEditT=performance.now();
-  _placedBlocky.delete(s*SVOL+l);
+  const pbKey=s*SVOL+l;if(_placedBlocky.delete(pbKey))_pbDec(s);
   setBlockK(s,l,0);setLevelK(s,l,0);edits.add(s,l);markEdit(x,y,z);updateLightAt(x,y,z,editS);notify(x,y,z);wakeG(x,y,z);
   if(id>=6&&id<=10){dotsDirty=true;dotsAt=performance.now()+300;}
 }
@@ -3936,7 +3964,7 @@ function placeAt(x,y,z,v){
   if(!isLoaded(x,y,z)||y<=0||y>=H)return false;
   if(!pendingEditT)pendingEditT=performance.now();
   const s=secOf(x,y,z),l=locOf(x,y,z);
-  if(IS_SOLID[v])_placedBlocky.add(s*SVOL+l);
+  if(IS_SOLID[v]){const pbKey=s*SVOL+l;if(!_placedBlocky.has(pbKey)){_placedBlocky.add(pbKey);_pbInc(s);}}
   setBlockK(s,l,v);setLevelK(s,l,0);edits.add(s,l);markEdit(x,y,z);updateLightAt(x,y,z,editS);notify(x,y,z);wakeG(x,y,z);
   return true;
 }

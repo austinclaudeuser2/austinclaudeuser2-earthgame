@@ -270,3 +270,12 @@ Last updated: 2026-12-23
 - Updated `markSec()` to mark diagonal edge/corner neighbor sections (wrapped across `X/Z` world seams) when editing within `pad = 1` of multiple section borders under `USE_DC_TERRAIN`, preventing corner cracks during border mining.
 - **Verification Results (Node)**: Syntax OK (`234,544 chars`), all 4 DC-4 invariant checks passed.
 
+### DC-5: DC Mesher Zero-GC Optimization & Early-Out Fix (DONE — Phase 4.5 Complete)
+- Replaced dynamic JS arrays (`vPos`, `vCol`, `vLight`, `vTile`, `idxArr`) in `buildDCSection()` with preallocated typed scratch buffers (`_dcVPos`, `_dcVCol`, `_dcVLight`, `_dcVTile`, `_dcIdxArr`) plus automatic grow helpers (`_dcGrowV`, `_dcGrowI`) and `Uint16Array` index packing when `vCount <= 65535`.
+- Dropped redundant `g.computeVertexNormals()` (since `MAT.dc` computes crisp flat-shaded facet normals via `dFdx`/`dFdy`).
+- Fixed the global `_placedBlocky.size === 0` early-out bug by tracking per-section counts in `_placedBlockySec` (`_pbInc`/`_pbDec` in `placeAt`/`breakAt`, cleared in `buildWorld`/`clearWorld`) so uniform-solid skipping remains active across all sections that contain no player-placed blocky voxels.
+- **Verification Results (Node)**:
+  - Syntax OK (`236,312 chars`), all 6 DC-5 invariant checks passed.
+  - `node test_v2gen.js --fp`: PASSED (Steps 28–41 untouched, `111` allowed `Math.*`, `0` banned, `0` `**`).
+  - Note: on-device iPhone Safari FPS/build ms/draw calls/GPU MB baseline remains to be recorded on the next real-device check.
+
