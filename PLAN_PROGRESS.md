@@ -242,3 +242,14 @@ Last updated: 2026-12-23
 - **Verification Results**:
   - `node test_v2gen.js --fp`: PASSED (Steps 28–41 untouched, `221,086 chars`, `111` allowed `Math.*`, `0` banned, `0` `**`).
   - Headless Chrome (`Foundry.html`, click **NEW**): **0 console/page errors**, `playing`, `dcCount=218`, `dcTris=1,088,440`, `cutCount=178`, `slabCount=1`, `solidBuilds=243`.
+
+### DC-1: Smooth Slope Physics, Auto-Step & Hybrid Collision (DONE)
+- Added continuous DC density field helpers matching `buildDCSection()` (`_dcCornerDen`, `dcDensityAt`, `_dcFootMaxDen`, `dcHeadHit`, `dcBodyHit`, `dcSurfaceY`, `_dcStepHoriz`) and hybrid discrete collision (`solidBlocky`, `hitBlocky`) in `Foundry.html`.
+- Updated `update()` when `USE_DC_TERRAIN` is enabled to climb smooth DC slopes effortlessly (`DC_MAX_STEP_UP = 0.72`, per-substep bump tolerance `0.22m`), snap downhill (`DC_MAX_STEP_DOWN = 0.65`) to eliminate jitter/hops, and keep exact 1×1×1 AABB collision against `LOG` and `_placedBlocky` player builds. `?nodc` retains the original discrete collision loop unchanged.
+- Adjusted `crumbleNow`/`dropNow` ground-cell check offset (`0.25` for DC terrain vs `0.1` legacy) so falling/cracked rock underfoot triggers accurately on contoured surfaces.
+- Fixed an edge-case in `dcSurfaceY()` where search ranges smaller than `0.25m` skipped `yMin` and returned `null`.
+- **Verification Results (Node)**:
+  - Syntax check: PASSED (`226,498 chars`).
+  - `node test_v2gen.js --fp`: PASSED (Steps 28–41 untouched, `111` allowed `Math.*`, `0` banned, `0` `**`).
+  - DC-1 physics suite (6/6 PASSED): gentle hill climb (`6.125 -> 11.931`, no jump), 45° 1-by-1 DC hill climb (`14.6 -> 19.109`, no jump), sheer 3-block cliff stop (`x < 30`), `_placedBlocky` 1-block wall stop (`x < 22`), downhill grounded snap (`maxStepDrop: 0.044`), low cave ceiling block (`x < 22.5`).
+

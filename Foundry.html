@@ -3640,10 +3640,92 @@ function clearWorld(){
 
 // ---------- physics ----------
 function solid(x,y,z){if(y<0)return true;if(y>=H)return false;if(!WRAP_OPEN&&(x<0||x>=W||z<0||z>=W))return true;const t=getBlock(x,y,z);return IS_SOLID[t]===1}
+function solidBlocky(x,y,z){
+  if(y<0)return true;if(y>=H)return false;
+  if(!WRAP_OPEN&&(x<0||x>=W||z<0||z>=W))return true;
+  const wx=WRAP_OPEN?wrap(x,W):x,wz=WRAP_OPEN?wrap(z,W):z;
+  const s=secOf(wx,y,wz),l=locOf(wx,y,wz),t=getBlockK(s,l);
+  if(IS_SOLID[t]!==1)return false;
+  if(!IS_DC_TERRAIN[t])return true;
+  return _placedBlocky.size>0&&_placedBlocky.has(s*SVOL+l);
+}
 function hit(px,py,pz){
   const x0=Math.floor(px-.3),x1=Math.floor(px+.3),y0=Math.floor(py),y1=Math.floor(py+1.7999),z0=Math.floor(pz-.3),z1=Math.floor(pz+.3);
   for(let y=y0;y<=y1;y++)for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++)if(solid(x,y,z))return true;
   return false;
+}
+function hitBlocky(px,py,pz){
+  const x0=Math.floor(px-.3),x1=Math.floor(px+.3),y0=Math.floor(py),y1=Math.floor(py+1.7999),z0=Math.floor(pz-.3),z1=Math.floor(pz+.3);
+  for(let y=y0;y<=y1;y++)for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++)if(solidBlocky(x,y,z))return true;
+  return false;
+}
+// DC-1: continuous density field matching buildDCSection() (sum of 8 solid DC cells - 3.5)
+function _dcCornerDen(ix,iy,iz){
+  let cnt=0;
+  if(_dcBlockAt(ix-1,iy-1,iz-1))cnt++;if(_dcBlockAt(ix,iy-1,iz-1))cnt++;
+  if(_dcBlockAt(ix-1,iy-1,iz))cnt++;if(_dcBlockAt(ix,iy-1,iz))cnt++;
+  if(_dcBlockAt(ix-1,iy,iz-1))cnt++;if(_dcBlockAt(ix,iy,iz-1))cnt++;
+  if(_dcBlockAt(ix-1,iy,iz))cnt++;if(_dcBlockAt(ix,iy,iz))cnt++;
+  return cnt-3.5;
+}
+function dcDensityAt(px,py,pz){
+  const ix=Math.floor(px),iy=Math.floor(py),iz=Math.floor(pz);
+  const fx=px-ix,fy=py-iy,fz=pz-iz;
+  const d000=_dcCornerDen(ix,iy,iz),d100=_dcCornerDen(ix+1,iy,iz);
+  const d010=_dcCornerDen(ix,iy+1,iz),d110=_dcCornerDen(ix+1,iy+1,iz);
+  const d001=_dcCornerDen(ix,iy,iz+1),d101=_dcCornerDen(ix+1,iy,iz+1);
+  const d011=_dcCornerDen(ix,iy+1,iz+1),d111=_dcCornerDen(ix+1,iy+1,iz+1);
+  const x00=d000+(d100-d000)*fx,x10=d010+(d110-d010)*fx;
+  const x01=d001+(d101-d001)*fx,x11=d011+(d111-d011)*fx;
+  const y0=x00+(x10-x00)*fy,y1=x01+(x11-x01)*fy;
+  return y0+(y1-y0)*fz;
+}
+// Sample player footprint (center + 4 edges) for DC collision; returns max density
+const _DC_R=0.26,DC_MAX_STEP_UP=0.72,DC_MAX_STEP_DOWN=0.65;
+function _dcFootMaxDen(px,py,pz){
+  let d=dcDensityAt(px,py,pz);
+  const d1=dcDensityAt(px+_DC_R,py,pz);if(d1>d)d=d1;
+  const d2=dcDensityAt(px-_DC_R,py,pz);if(d2>d)d=d2;
+  const d3=dcDensityAt(px,py,pz+_DC_R);if(d3>d)d=d3;
+  const d4=dcDensityAt(px,py,pz-_DC_R);if(d4>d)d=d4;
+  return d;
+}
+function dcHeadHit(px,py,pz){
+  return _dcFootMaxDen(px,py+1.74,pz)>0||_dcFootMaxDen(px,py+1.35,pz)>0||_dcFootMaxDen(px,py+0.92,pz)>0;
+}
+function dcBodyHit(px,py,pz){
+  return _dcFootMaxDen(px,py+0.08,pz)>0||_dcFootMaxDen(px,py+0.48,pz)>0||dcHeadHit(px,py,pz);
+}
+// Find highest DC surface crossing (solid below -> air above) in [yMin, yMax] under player footprint
+function dcSurfaceY(px,pz,yMin,yMax){
+  const step=0.25;
+  let prevY=yMax,prevD=_dcFootMaxDen(px,prevY,pz);
+  if(prevD>0)return null; // top of search range is inside solid
+  for(let y=yMax-step;;y-=step){
+    const cy=y<=yMin?yMin:y;
+    const d=_dcFootMaxDen(px,cy,pz);
+    if(d>0){
+      let lo=cy,hi=prevY;
+      for(let i=0;i<6;i++){
+        const mid=(lo+hi)*0.5;
+        if(_dcFootMaxDen(px,mid,pz)>0)lo=mid;else hi=mid;
+      }
+      return hi;
+    }
+    prevY=cy;prevD=d;
+    if(cy===yMin)break;
+  }
+  return null;
+}
+function _dcStepHoriz(nx,nz,py,dHoriz){
+  if(hitBlocky(nx,py,nz))return null;
+  if(!dcBodyHit(nx,py,nz))return py;
+  // Auto-step / slope climb up natural DC terrain
+  const maxRise=Math.min(DC_MAX_STEP_UP,Math.max(0.22,dHoriz*1.65));
+  const gy=dcSurfaceY(nx,nz,py,py+maxRise);
+  if(gy===null)return null;
+  if(hitBlocky(nx,gy,nz)||dcHeadHit(nx,gy,nz))return null;
+  return gy;
 }
 function colH(x,z){x=Math.floor(x);z=Math.floor(z);if(!WRAP_OPEN&&(x<0||z<0||x>=W||z>=W))return 0;return getHM(x,z)}
 // voxel ray from the crosshair; skips air and liquids
@@ -3694,18 +3776,50 @@ function update(dt){
   const wasG0=onGround;
   const n=Math.max(1,Math.ceil(Math.abs(vy)*dt/.25)),sd=dt/n;
   let grounded=false;
-  for(let i=0;i<n;i++){
-    pos.x+=vx*sd;if(hit(pos.x,pos.y,pos.z))pos.x-=vx*sd;
-    pos.z+=vz*sd;if(hit(pos.x,pos.y,pos.z))pos.z-=vz*sd;
-    if(WRAP_OPEN){pos.x=wrap(pos.x,W);pos.z=wrap(pos.z,W);}
-    pos.y+=vy*sd;
-    if(hit(pos.x,pos.y,pos.z)){pos.y-=vy*sd;if(vy<0)grounded=true;vy=0;}
+  if(USE_DC_TERRAIN){
+    const dStepX=Math.abs(vx*sd),dStepZ=Math.abs(vz*sd);
+    for(let i=0;i<n;i++){
+      if(vx!==0){
+        let nx=pos.x+vx*sd;if(WRAP_OPEN)nx=wrap(nx,W);
+        const ny=_dcStepHoriz(nx,pos.z,pos.y,dStepX);
+        if(ny!==null){pos.x=nx;if(ny>pos.y){pos.y=ny;grounded=true;if(vy<0)vy=0;}}
+      }
+      if(vz!==0){
+        let nz=pos.z+vz*sd;if(WRAP_OPEN)nz=wrap(nz,W);
+        const ny=_dcStepHoriz(pos.x,nz,pos.y,dStepZ);
+        if(ny!==null){pos.z=nz;if(ny>pos.y){pos.y=ny;grounded=true;if(vy<0)vy=0;}}
+      }
+      const prevY=pos.y;
+      pos.y+=vy*sd;
+      if(vy<=0){
+        if(hitBlocky(pos.x,pos.y,pos.z)){pos.y=prevY;grounded=true;vy=0;}
+        else{
+          const gy=dcSurfaceY(pos.x,pos.z,pos.y-0.02,prevY+0.35);
+          if(gy!==null&&pos.y<=gy){pos.y=gy;grounded=true;vy=0;}
+          else if(wasG0&&!jh&&!wet&&!grounded){
+            const sgy=dcSurfaceY(pos.x,pos.z,pos.y-DC_MAX_STEP_DOWN,pos.y+0.05);
+            if(sgy!==null){pos.y=sgy;grounded=true;vy=0;}
+          }
+        }
+      }else{
+        if(hitBlocky(pos.x,pos.y,pos.z)||dcHeadHit(pos.x,pos.y,pos.z)){pos.y=prevY;vy=0;}
+      }
+    }
+    if(pos.y<0){pos.y=0;grounded=true;vy=0;}
+  }else{
+    for(let i=0;i<n;i++){
+      pos.x+=vx*sd;if(hit(pos.x,pos.y,pos.z))pos.x-=vx*sd;
+      pos.z+=vz*sd;if(hit(pos.x,pos.y,pos.z))pos.z-=vz*sd;
+      if(WRAP_OPEN){pos.x=wrap(pos.x,W);pos.z=wrap(pos.z,W);}
+      pos.y+=vy*sd;
+      if(hit(pos.x,pos.y,pos.z)){pos.y-=vy*sd;if(vy<0)grounded=true;vy=0;}
+    }
   }
   onGround=grounded;
   // falling more than 10 blocks: show the death message
   if(grounded){if(!wasG0&&!wet&&peakY-pos.y>10)deadMsg();peakY=pos.y;}else if(wet)peakY=pos.y;else peakY=Math.max(peakY,pos.y);
   // cracked rock (or gravel resting on it) gives way: 80% when you land on it from a jump, 20% per new block you walk onto
-  if(grounded&&!wet){const cx=Math.floor(pos.x),cz=Math.floor(pos.z),fy=Math.floor(pos.y-.1);
+  if(grounded&&!wet){const cx=Math.floor(pos.x),cz=Math.floor(pos.z),fy=Math.floor(pos.y-(USE_DC_TERRAIN?.25:.1));
     if(isLoaded(cx,fy,cz)){const ks=secOf(cx,fy,cz),kl=locOf(cx,fy,cz),c=getBlockK(ks,kl),landed=!wasG0,fresh=landed||ks!==stepSec||kl!==stepLoc;
       if(fresh){let gave=false;
         if(CRUMBLES[c]){crumbleNow(ks,kl,landed);gave=true;}                                   // cracked rock gives way the instant you step or land on it
