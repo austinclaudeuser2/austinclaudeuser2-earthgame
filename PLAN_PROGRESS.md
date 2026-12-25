@@ -235,14 +235,10 @@ Last updated: 2026-12-23
   - Math scan PASSED (`111` allowed `Math.*`, `0` banned, `0` `**`).
   - `carvedAir=2,043` in column `(0,0)`, `seamDiffs=0`; updated `fp640_c0=d8ef9167`, `fp20k_c0=8f644bdf`.
 
-
-
-
-
-
-
-
-
-
-
-
+### Step 41-DC: Hybrid Mass-Point Dual Contouring in Foundry.html (DONE)
+- Integrated flat-shaded **Mass-Point Dual Contouring (Surface Nets)** (`buildDCSection`) for natural terrain and caves (`IS_DC_TERRAIN`: grass, dirt, stone, bedrock, ores, dripstone, moss, gravel, cracked rock), using preallocated typed scratch buffers (`_dcBlk`, `_dcDen`, `_dcIdx`, `_dcPos`), wrapped border padding (`[-2..32]` blocks, `[-1..31]` cells) for watertight stitching across section borders and X/Z world seams, and uniform air/solid early-out skipping.
+- Kept trees (`LOG`, `LEAVES`) and **every player-placed block** (`_placedBlocky`, updated in `placeAt`/`breakAt`) on the existing bitmask greedy mesher (`MAT.solidSlab` / `CUT`) so player builds always have exact straight 90° corners.
+- Added `USE_DC_TERRAIN` (`?nodc` fallback to pure blocky), directional + hemisphere lights for `MAT.dc`, Cave X-ray visibility toggle, and camera-relative world-wrap offset updates in `updateRenderOffsets()`.
+- **Verification Results**:
+  - `node test_v2gen.js --fp`: PASSED (Steps 28–41 untouched, `221,086 chars`, `111` allowed `Math.*`, `0` banned, `0` `**`).
+  - Headless Chrome (`Foundry.html`, click **NEW**): **0 console/page errors**, `playing`, `dcCount=218`, `dcTris=1,088,440`, `cutCount=178`, `slabCount=1`, `solidBuilds=243`.
