@@ -2476,7 +2476,7 @@ function fluidAt(px,py,pz){const x=Math.floor(px),y=Math.floor(py),z=Math.floor(
 // ==ENDSIM==
 
 // ---------- rendering ----------
-let renderer,scene,camera,worldGroup=null,outGroup=null,hiBox=null,MAT=null,MS=[],ML=[];
+let renderer,scene,camera,worldGroup=null,outGroup=null,hiBox=null,MAT=null,MS=[],ML=[],_dcHemi=null,_dcSun=null;
 const pos={x:48.5,y:70,z:48.5};let yaw=0,pitch=0,vy=0,onGround=false,sel=0;
 let playing=false,paused=false,jumpHeld=false,breakHeld=false,brkCd=0,tgt=null,headFluid=0,simAcc=0;
 const joy={id:null,ox:0,oy:0,x:0,y:0},look={id:null,lx:0,ly:0},keys={};
@@ -2487,6 +2487,8 @@ function initThree(){
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
   scene=new THREE.Scene();scene.background=SKY.clone();scene.fog=new THREE.Fog(SKY.clone(),50,130);
   camera=new THREE.PerspectiveCamera(75,1,.05,300);camera.rotation.order='YXZ';
+  _dcHemi=new THREE.HemisphereLight(0xd8eeff,0x3d4b36,0.78);scene.add(_dcHemi);
+  _dcSun=new THREE.DirectionalLight(0xfff4de,1.15);_dcSun.position.set(40,65,30);scene.add(_dcSun);
   hiBox=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.012,1.012,1.012)),new THREE.LineBasicMaterial({color:0xffffff,fog:false}));
   hiBox.visible=false;hiBox.frustumCulled=false;scene.add(hiBox);
   resize();
@@ -2523,7 +2525,7 @@ const _cF=new Uint8Array(_cutMaxQ),_cX=new Uint8Array(_cutMaxQ),_cY=new Uint8Arr
   _cW=new Uint8Array(_cutMaxQ),_cH=new Uint8Array(_cutMaxQ),_cT=new Uint8Array(_cutMaxQ),_cL=new Uint8Array(_cutMaxQ);
 const _olF=new Uint8Array(_cutMaxQ),_olX=new Uint8Array(_cutMaxQ),_olY=new Uint8Array(_cutMaxQ),_olZ=new Uint8Array(_cutMaxQ),
   _olW=new Uint8Array(_cutMaxQ),_olH=new Uint8Array(_cutMaxQ);
-const _bmOpq=new Uint32Array(1024);
+const _bmOpq=new Uint32Array(1024),_bmBlocky=new Uint32Array(1024);
 let _qN=0,_cN=0,_olN=0,USE_LIGHT_KEY=true;
 const _fDX=[1,-1,0,0,0,0],_fDY=[0,0,1,-1,0,0],_fDZ=[0,0,0,0,1,-1];
 function sampleFaceLight(sec,x0,y0,z0,lx,ly,lz,f){
@@ -2581,28 +2583,29 @@ function bitmaskMeshFaces(sec,cave){
   if(!cave){
     if(hasCut||dcFilter){
       for(let col=0;col<1024;col++){
-        let m=sMask[col],om=0,mm=m;
+        let m=sMask[col],om=0,bm=0,mm=m;
         while(mm){
           const ly=31-Math.clz32(mm&-mm);mm&=mm-1;
           const loc=(col<<SB)|ly,bid=_bmGrid[loc];
           if(IS_CUTOUT[bid])continue;
-          if(dcFilter&&IS_DC_TERRAIN[bid]&&!_placedBlocky.has(_secBase+loc))continue;
           om|=1<<ly;
+          if(!dcFilter||!IS_DC_TERRAIN[bid]||_placedBlocky.has(_secBase+loc))bm|=1<<ly;
         }
         _bmOpq[col]=om;
+        _bmBlocky[col]=bm;
       }
     }
-    const useOpq=hasCut||dcFilter;
+    const useBlocky=dcFilter;
     // Binary face culling: 6 bitwise ops per column
     for(let lx=0;lx<SS;lx++){
       const lxSh=lx<<SB;
       for(let lz=0;lz<SS;lz++){
-        const col=lxSh|lz,m=useOpq?_bmOpq[col]:sMask[col];
+        const col=lxSh|lz,m=useBlocky?_bmBlocky[col]:(hasCut?_bmOpq[col]:sMask[col]);
         if(!m){_bmVis[col]=0;_bmVis[1024+col]=0;_bmVis[2048+col]=0;_bmVis[3072+col]=0;_bmVis[4096+col]=0;_bmVis[5120+col]=0;continue;}
-        const mxp=lx<SM?(useOpq?_bmOpq[col+SS]:sMask[col+SS]):(dcFilter?0:nbOpq(idXP,lz,0));
-        const mxm=lx>0?(useOpq?_bmOpq[col-SS]:sMask[col-SS]):(dcFilter?0:nbOpq(idXM,(SM<<SB)|lz,0));
-        const mzp=lz<SM?(useOpq?_bmOpq[col+1]:sMask[col+1]):(dcFilter?0:nbOpq(idZP,lxSh,0));
-        const mzm=lz>0?(useOpq?_bmOpq[col-1]:sMask[col-1]):(dcFilter?0:nbOpq(idZM,lxSh|SM,0));
+        const mxp=lx<SM?(useBlocky?_bmBlocky[col+SS]:(hasCut?_bmOpq[col+SS]:sMask[col+SS])):(dcFilter?0:nbOpq(idXP,lz,0));
+        const mxm=lx>0?(useBlocky?_bmBlocky[col-SS]:(hasCut?_bmOpq[col-SS]:sMask[col-SS])):(dcFilter?0:nbOpq(idXM,(SM<<SB)|lz,0));
+        const mzp=lz<SM?(useBlocky?_bmBlocky[col+1]:(hasCut?_bmOpq[col+1]:sMask[col+1])):(dcFilter?0:nbOpq(idZP,lxSh,0));
+        const mzm=lz>0?(useBlocky?_bmBlocky[col-1]:(hasCut?_bmOpq[col-1]:sMask[col-1])):(dcFilter?0:nbOpq(idZM,lxSh|SM,0));
         const myp=(m>>>1)|(dcFilter?0:((nbOpq(idYP,col,0)&1)<<31));
         const mym=(m<<1)|(dcFilter?0:(nbOpq(idYM,col,0xFFFFFFFF)>>>31));
         const v2=m&~myp,v3=m&~mym;
