@@ -259,3 +259,9 @@ Last updated: 2026-12-23
 - Synced `MAT.dc` fog uniforms (`uFogColor`, `uFogNear`, `uFogFar`) in both `caveMode` and normal/underwater paths inside `update()`, synced `dc` shadow uniforms in `renderShadowMap()`, and synced fallback `_dcSun`/`_dcHemi` lights inside `setTimeOfDay()`.
 - **Verification Results (Node)**: Syntax OK (`231,064 chars`), all 7 DC-2 invariant checks passed.
 
+### DC-3: Triplanar Textures & Material Blending (DONE)
+- Upgraded `makeDCMaterial(tex)` in `Foundry.html` to a WebGL2 triplanar GLSL3 shader sampling Step 24's `TEXTURE_2D_ARRAY` (`texArr`) across `X`, `Y`, `Z` projections weighted by `pow(abs(n), 4.0)` using seamless section-local `position` coordinates (`REPEAT` wrapping).
+- Added per-vertex `aTile` (`vec2`: `topTile`, `sideTile`, passed as `flat in vec2 vTile`) selecting grass/top tiles on upward facets (`n.y > 0.55`) and slope/cliff tiles elsewhere (`GRASS` uses `DIRT` side texture for smooth natural slopes without grass-stripe stretching).
+- Kept flat-shaded facet lighting (`dFdx`/`dFdy`) and subtle per-vertex brightness jitter blending.
+- **Verification Results (Node)**: Syntax OK (`232,255 chars`), all 5 DC-3 invariant checks passed.
+

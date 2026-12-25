@@ -3326,10 +3326,11 @@ function _dcSampleLight(wx,wy,wz){
   }
   return[sky/15,blk/15];
 }
-function makeDCMaterial(){
+function makeDCMaterial(tex){
   return new THREE.ShaderMaterial({
     glslVersion:THREE.GLSL3,
     uniforms:{
+      uTex:{value:tex},
       uFogNear:{value:50},
       uFogFar:{value:130},
       uSunDir:SUN_UNIFORMS.uSunDir,
@@ -3348,15 +3349,20 @@ function makeDCMaterial(){
     vertexShader:`
       attribute vec3 color;
       attribute vec2 aLight;
+      attribute vec2 aTile;
       uniform float uFogNear;
       uniform float uFogFar;
       out vec3 vCol;
       out vec2 vLight;
+      flat out vec2 vTile;
+      out vec3 vLocalPos;
       out float vFog;
       out vec3 vWorldPos;
       void main(){
         vCol=color;
         vLight=aLight;
+        vTile=aTile;
+        vLocalPos=position;
         vec4 wp=modelMatrix*vec4(position,1.0);
         vWorldPos=wp.xyz;
         vec4 mv=viewMatrix*wp;
@@ -3365,6 +3371,8 @@ function makeDCMaterial(){
       }
     `,
     fragmentShader:`
+      precision highp sampler2DArray;
+      uniform sampler2DArray uTex;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uSkyColor;
@@ -3379,12 +3387,25 @@ function makeDCMaterial(){
       uniform float uFarSunVis;
       in vec3 vCol;
       in vec2 vLight;
+      flat in vec2 vTile;
+      in vec3 vLocalPos;
       in float vFog;
       in vec3 vWorldPos;
       out vec4 fragColor;
       void main(){
         vec3 n=normalize(cross(dFdx(vWorldPos),dFdy(vWorldPos)));
-        vec3 albedo=pow(max(vCol,0.0),vec3(2.2));
+        // Triplanar projection weighted by facet normal so slopes/cliffs never stretch
+        vec3 w=pow(abs(n),vec3(4.0));
+        w/=max(w.x+w.y+w.z,0.0001);
+        float tl=(n.y>0.55)?vTile.x:vTile.y;
+        vec3 tx=texture(uTex,vec3(vLocalPos.z,1.0-vLocalPos.y,tl)).rgb;
+        vec3 ty=texture(uTex,vec3(vLocalPos.x,1.0-vLocalPos.z,tl)).rgb;
+        vec3 tz=texture(uTex,vec3(vLocalPos.x,1.0-vLocalPos.y,tl)).rgb;
+        vec3 texRgb=tx*w.x+ty*w.y+tz*w.z;
+        // Blend subtle per-vertex brightness jitter encoded in vCol luminance
+        float jit=clamp(dot(vCol,vec3(0.3,0.59,0.11))*2.0,0.88,1.12);
+        vec3 baseCol=mix(texRgb,texRgb*jit,0.25);
+        vec3 albedo=pow(max(baseCol,0.0),vec3(2.2));
         float vSky=vLight.x;
         float vBlk=vLight.y;
         float ndl=max(dot(n,uSunDir),0.0);
@@ -3472,7 +3493,7 @@ function buildDCSection(sec){
 
   // 3. Place one Mass-Point dual vertex per sign-changing cell in [-1..31] (33^3)
   _dcIdx.fill(-1);
-  const vPos=[],vCol=[],vLight=[];
+  const vPos=[],vCol=[],vLight=[],vTile=[];
   const gs2=_DC_GS*_DC_GS;
   let vCount=0;
   for(let cy=0;cy<_DC_GS;cy++){
@@ -3518,6 +3539,9 @@ function buildDCSection(sec){
         vCol.push(Math.min(1,rgb[0]*j),Math.min(1,rgb[1]*j),Math.min(1,rgb[2]*j));
         const lt=_dcSampleLight(x0+cx-1,y0+cy-1,z0+cz-1);
         vLight.push(lt[0],lt[1]);
+        const topTl=TILE[bid*6+2];
+        const sideTl=(bid===GRASS)?TILE[DIRT*6+0]:TILE[bid*6+0];
+        vTile.push(topTl,sideTl);
       }
     }
   }
@@ -3549,6 +3573,7 @@ function buildDCSection(sec){
   g.setAttribute('position',new THREE.Float32BufferAttribute(vPos,3));
   g.setAttribute('color',new THREE.Float32BufferAttribute(vCol,3));
   g.setAttribute('aLight',new THREE.Float32BufferAttribute(vLight,2));
+  g.setAttribute('aTile',new THREE.Float32BufferAttribute(vTile,2));
   g.setIndex(idxArr);
   g.computeVertexNormals();
   g.boundingSphere=new THREE.Sphere(new THREE.Vector3(16,16,16),30);
@@ -3738,7 +3763,7 @@ function buildWorld(){
   MAT={solid:makePackedSolidMaterial(texArr,true,false),
     solidSlab:makePackedSolidMaterial(texArr,true,true),
     solidShared:makePackedSolidMaterial(texArr,false,false),
-    dc:makeDCMaterial(),
+    dc:makeDCMaterial(texArr),
     water:new THREE.MeshBasicMaterial({vertexColors:true,map:tex,transparent:true,opacity:.62,side:THREE.DoubleSide,depthWrite:false}),
     oil:new THREE.MeshBasicMaterial({vertexColors:true,map:tex,transparent:true,opacity:.94,side:THREE.DoubleSide,depthWrite:false})};
   _hasMultiDraw=!!(renderer&&renderer.getContext().getExtension('WEBGL_multi_draw'));
