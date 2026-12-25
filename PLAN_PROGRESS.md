@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-23
 
-> **Architectural Pivot (Approved at Step 41):** Terrain and caves are pivoting to **Hybrid Sharp-Feature Dual Contouring (QEF)** with discrete `1×1×1` cell mining/placing (while keeping blocky grids for trees, structures, and player-built machines). See [DUAL_CONTOURING_PLAN.md](DUAL_CONTOURING_PLAN.md) and the standalone prototype [Foundry_DC_Prototype.html](Foundry_DC_Prototype.html).
+> **Architectural Pivot (Live at Step 41-DC):** Natural terrain and caves now use flat-shaded **Hybrid Mass-Point Dual Contouring (Surface Nets)** with discrete `1×1×1` cell mining/placing (keeping crisp 90° voxel grids for trees, structures, and player-placed `_placedBlocky` blocks). See the rebuilt master plan [DUAL_CONTOURING_PLAN.md](DUAL_CONTOURING_PLAN.md) (Phase 4.5 `DC-1`–`DC-5` stabilization gate + adapted Steps `42`–`102`).
 
 ## Completed Steps (Verified in Headless Edge)
 
